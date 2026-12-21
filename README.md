@@ -12,9 +12,10 @@ pinned: false
 
 Full-stack Bangla Voice & Animated Video Studio with embed widget (`/embed.js`) and keep-awake health endpoint (`/api/health`).
 
-## Hugging Face Spaces Setup
+## Render Deploy (Recommended)
 
-1. Create a new Space on Hugging Face with **Docker** SDK (Public).
-2. Upload or push this repository files to the Space.
-3. Add `GEMINI_API_KEY` in **Settings → Variables and secrets → New secret**.
-4. Once running, copy the Space direct URL (`https://<user>-<space>.hf.space`) and use `/embed.js` inside your service site.
+1. Push this project to GitHub (`render.yaml` is already included).
+2. On **Render.com**, click **New + → Web Service** (or **Blueprint**) and select your repository.
+3. Build Command: `npm install --include=dev && npm run build` | Start Command: `npm start`
+4. Add `GEMINI_API_KEY` in Environment Variables and deploy.
+5. Set a free **UptimeRobot** monitor on `https://<your-app>.onrender.com/api/health` to keep it awake 24/7.
