@@ -1,0 +1,994 @@
+import type {
+  AnalyzedSentence,
+  EmotionId,
+  VoiceGender,
+  VoiceReferenceProfile,
+} from '../types/voice';
+import { drawCartoonScene } from './cartoonRenderer';
+import { EMOTION_PROFILES } from './emotionEngine';
+import { drawUniversalMotionGraphicsLayer } from './motionGraphicsEngine';
+import { computeAudioEnvelope, sampleVoiceLevel } from './voiceEnvelope';
+import {
+  connectVoiceMasterChain,
+  getEffectiveApiKey,
+  getVoicePlaybackTuning,
+  hasValidCloudApiKey,
+  synthesizeSentenceWithGemini,
+  synthesizeSentenceWithGoogleCloud,
+} from './ttsEngine';
+
+export type VideoAspectRatio = '9:16' | '16:9';
+
+export type StoryPhase = 'hook' | 'story' | 'twist' | 'lesson';
+
+export interface SceneImageSlot {
+  id: string;
+  label: string;
+  sceneIndex: number;
+  customSrc?: string;
+}
+
+export interface StorySegment {
+  index: number;
+  phase: StoryPhase;
+  emotionId: EmotionId;
+  sceneIndex: number;
+  text: string;
+}
+
+export interface GeneratedStoryPackage {
+  title: string;
+  caption: string;
+  hashtags: string;
+  segments: StorySegment[];
+}
+
+export const DEFAULT_SCENE_IMAGES: SceneImageSlot[] = [
+  { id: 'scene-1', label: '১ · রঙিন বাজার', sceneIndex: 0 },
+  { id: 'scene-2', label: '২ · ভয়েস স্টুডিও', sceneIndex: 1 },
+  { id: 'scene-3', label: '৩ · নদীর তীর', sceneIndex: 2 },
+  { id: 'scene-4', label: '৪ · ক্রিয়েটর ডেস্ক', sceneIndex: 3 },
+  { id: 'scene-5', label: '৫ · বৃষ্টির সংগ্রাম', sceneIndex: 4 },
+  { id: 'scene-6', label: '৬ · রাতের পরিশ্রম', sceneIndex: 5 },
+  { id: 'scene-7', label: '৭ · সকালের ব্যস্ততা', sceneIndex: 6 },
+  { id: 'scene-8', label: '৮ · মায়ের ভালোবাসা', sceneIndex: 7 },
+  { id: 'scene-9', label: '৯ · সফলতার দোকান', sceneIndex: 8 },
+  { id: 'scene-10', label: '১০ · নতুন ভোর', sceneIndex: 9 },
+];
+
+export const MANDATORY_HASHTAGS = [
+  '#EntireCreator',
+  '#BanglaGolpo',
+  '#EmotionalStory',
+  '#Entirebazar',
+  '#ViralVideo',
+  '#Bangladesh',
+  '#FacebookReels',
+];
+
+export const PHASE_LABELS: Record<StoryPhase, string> = {
+  hook: 'HOOK (প্রথম ৫ সেকেন্ড)',
+  story: 'গল্পের বিস্তার',
+  twist: 'মাঝখানের TWIST',
+  lesson: 'শেষের শিক্ষা',
+};
+
+export interface GeneratedMetadata {
+  title: string;
+  description: string;
+  hashtags: string;
+}
+
+export function normalizeHashtags(rawTags: string[] | string): string {
+  const list = Array.isArray(rawTags)
+    ? rawTags
+    : rawTags.split(/\s+/).filter(Boolean);
+
+  const merged = new Set<string>(MANDATORY_HASHTAGS);
+  for (const tag of list) {
+    const clean = tag.trim();
+    if (!clean) continue;
+    merged.add(clean.startsWith('#') ? clean : `#${clean}`);
+    if (merged.size >= 10) break;
+  }
+  return Array.from(merged).slice(0, 10).join(' ');
+}
+
+export async function fetchGeneratedBanglaStory(
+  topic: string,
+  durationSec: number
+): Promise<GeneratedStoryPackage> {
+  const response = await fetch('/api/generate-story', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ topic, durationSec }),
+  });
+
+  const data = (await response.json()) as {
+    error?: string;
+    title?: string;
+    caption?: string;
+    hashtags?: string[] | string;
+    segments?: Array<{
+      phase?: StoryPhase;
+      emotion?: EmotionId;
+      sceneIndex?: number;
+      text?: string;
+    }>;
+  };
+
+  if (!response.ok) {
+    throw new Error(data.error || `Server error (${response.status})`);
+  }
+
+  const validPhases: StoryPhase[] = ['hook', 'story', 'twist', 'lesson'];
+  const validEmotions: EmotionId[] = ['happy', 'sad', 'angry', 'news', 'romantic'];
+
+  const segments: StorySegment[] = (data.segments || [])
+    .filter((seg) => seg.text && seg.text.trim().length > 0)
+    .map((seg, idx) => ({
+      index: idx,
+      phase: validPhases.includes(seg.phase as StoryPhase)
+        ? (seg.phase as StoryPhase)
+        : idx === 0
+          ? 'hook'
+          : idx >= 6
+            ? 'lesson'
+            : idx >= 4
+              ? 'twist'
+              : 'story',
+      emotionId: validEmotions.includes(seg.emotion as EmotionId)
+        ? (seg.emotion as EmotionId)
+        : 'sad',
+      sceneIndex:
+        typeof seg.sceneIndex === 'number' && seg.sceneIndex >= 0 && seg.sceneIndex <= 9
+          ? seg.sceneIndex
+          : idx % 10,
+      text: seg.text!.trim(),
+    }));
+
+  if (segments.length === 0) {
+    throw new Error('গল্পের অংশগুলো ঠিকমতো তৈরি হয়নি, অনুগ্রহ করে আবার চেষ্টা করুন।');
+  }
+
+  return {
+    title: data.title?.trim() || `${topic} — হৃদয় ছোঁয়া বাংলা গল্প`,
+    caption:
+      data.caption?.trim() ||
+      'শেষ পর্যন্ত দেখো, চোখে পানি চলে আসবে...\nতোমার জীবনের সাথে কি এই গল্পের মিল আছে? কমেন্টে লিখে জানাও!',
+    hashtags: normalizeHashtags(data.hashtags || []),
+    segments,
+  };
+}
+
+export function storySegmentsToAnalyzedSentences(
+  segments: StorySegment[]
+): AnalyzedSentence[] {
+  return segments.map((seg, index) => {
+    const profile = EMOTION_PROFILES[seg.emotionId] || EMOTION_PROFILES.neutral;
+    return {
+      index,
+      text: seg.text,
+      emotion: profile,
+      matchedKeyword: PHASE_LABELS[seg.phase],
+      effectiveSpeed: profile.speed,
+      effectivePitch: profile.pitch,
+      effectiveVolume: profile.volume,
+    };
+  });
+}
+
+export function generateVideoMetadata(
+  rawText: string,
+  sentences: AnalyzedSentence[],
+  _aspectRatio: VideoAspectRatio
+): GeneratedMetadata {
+  const clean = rawText.trim();
+  if (!clean) {
+    return {
+      title: 'হৃদয় ছোঁয়া বাংলা গল্প — শুনলে চোখে পানি আসবে',
+      description:
+        'শেষ পর্যন্ত দেখো, চোখে পানি চলে আসবে...\nএই গল্প থেকে কী শিখলে? কমেন্টে অবশ্যই জানাও!',
+      hashtags: normalizeHashtags(['#BanglaStory', '#DhakaStory']),
+    };
+  }
+
+  const firstSentence = (sentences[0]?.text || clean).slice(0, 65);
+  return {
+    title: `🔥 ${firstSentence}${firstSentence.length >= 65 ? '...' : ''}`,
+    description: `শেষ পর্যন্ত দেখো, চোখে পানি চলে আসবে...\n${clean.slice(0, 140)}${clean.length > 140 ? '...' : ''}\nআপনার মতামত কমেন্টে জানান!`,
+    hashtags: normalizeHashtags(['#BanglaStory', '#MotivationalBangla']),
+  };
+}
+
+export function getCanvasDimensions(aspectRatio: VideoAspectRatio): {
+  width: number;
+  height: number;
+} {
+  if (aspectRatio === '9:16') {
+    return { width: 720, height: 1280 };
+  }
+  return { width: 1280, height: 720 };
+}
+
+export async function loadCustomSceneImages(
+  slots: SceneImageSlot[]
+): Promise<Array<HTMLImageElement | null>> {
+  return Promise.all(
+    slots.map((slot) => {
+      if (!slot.customSrc) return Promise.resolve(null);
+      return new Promise<HTMLImageElement | null>((resolve) => {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = () => resolve(img);
+        img.onerror = () => resolve(null);
+        img.src = slot.customSrc!;
+      });
+    })
+  );
+}
+
+function wrapCanvasText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number
+): string[] {
+  const words = text.split(/\s+/).filter(Boolean);
+  const lines: string[] = [];
+  let currentLine = '';
+
+  for (const word of words) {
+    const testLine = currentLine ? `${currentLine} ${word}` : word;
+    if (ctx.measureText(testLine).width > maxWidth && currentLine) {
+      lines.push(currentLine);
+      currentLine = word;
+    } else {
+      currentLine = testLine;
+    }
+  }
+  if (currentLine) lines.push(currentLine);
+  return lines;
+}
+
+interface SubtitlePageData {
+  lines: string[];
+  lineWordOffsets: number[];
+  totalWords: number;
+}
+
+function getSubtitlePageForTime(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+  localProgress: number
+): SubtitlePageData {
+  const allLines = wrapCanvasText(ctx, text, maxWidth);
+  const totalWords = text.split(/\s+/).filter(Boolean).length;
+
+  // Compute global word offset of each line for karaoke highlighting
+  const allOffsets: number[] = [];
+  let runningWords = 0;
+  for (const line of allLines) {
+    allOffsets.push(runningWords);
+    runningWords += line.split(/\s+/).filter(Boolean).length;
+  }
+
+  const linesPerPage = 3;
+  if (allLines.length <= linesPerPage) {
+    return { lines: allLines, lineWordOffsets: allOffsets, totalWords };
+  }
+
+  const totalPages = Math.ceil(allLines.length / linesPerPage);
+  const pageIdx = Math.min(totalPages - 1, Math.floor(localProgress * totalPages));
+  const start = pageIdx * linesPerPage;
+  const end = start + linesPerPage;
+
+  return {
+    lines: allLines.slice(start, end),
+    lineWordOffsets: allOffsets.slice(start, end),
+    totalWords,
+  };
+}
+
+function drawCustomPhotoCover(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  width: number,
+  height: number,
+  zoom: number,
+  panX: number
+) {
+  const imgRatio = img.naturalWidth / img.naturalHeight;
+  const canvasRatio = width / height;
+  let drawW = width;
+  let drawH = height;
+
+  if (imgRatio > canvasRatio) {
+    drawH = height * zoom;
+    drawW = drawH * imgRatio;
+  } else {
+    drawW = width * zoom;
+    drawH = drawW / imgRatio;
+  }
+
+  ctx.drawImage(img, (width - drawW) / 2 + panX, (height - drawH) / 2, drawW, drawH);
+}
+
+export interface VideoFrameRenderParams {
+  ctx: CanvasRenderingContext2D;
+  width: number;
+  height: number;
+  elapsedSec: number;
+  totalDurationSec: number;
+  scenes: SceneImageSlot[];
+  customImages: Array<HTMLImageElement | null>;
+  sentences: AnalyzedSentence[];
+  storySegments?: StorySegment[];
+  title: string;
+  aspectRatio: VideoAspectRatio;
+  isTalking?: boolean;
+  voiceLevel?: number;
+  syncedActiveIndex?: number;
+  syncedLocalProgress?: number;
+}
+
+/**
+ * Renders a frame using animated 2D Claude-style cartoon characters & scenes
+ * (or custom uploaded photos if replaced), paired with synced Bangla subtitles.
+ */
+export function renderVideoFrame({
+  ctx,
+  width,
+  height,
+  elapsedSec,
+  totalDurationSec,
+  scenes,
+  customImages,
+  sentences,
+  storySegments,
+  title,
+  aspectRatio,
+  isTalking = true,
+  voiceLevel,
+  syncedActiveIndex,
+  syncedLocalProgress,
+}: VideoFrameRenderParams): void {
+  const safeDuration = Math.max(1, totalDurationSec);
+  const clampedTime = Math.max(0, Math.min(safeDuration, elapsedSec));
+  const totalItems = Math.max(1, storySegments?.length || sentences.length || scenes.length);
+
+  let activeIdx = 0;
+  let localProgress = 0;
+
+  if (typeof syncedActiveIndex === 'number') {
+    activeIdx = Math.max(0, Math.min(totalItems - 1, syncedActiveIndex));
+    localProgress = Math.max(0, Math.min(1, syncedLocalProgress ?? 0));
+  } else if (totalItems > 1 && safeDuration >= 30) {
+    const hookDuration = 5.5;
+    if (clampedTime < hookDuration) {
+      activeIdx = 0;
+      localProgress = clampedTime / hookDuration;
+    } else {
+      const remainingTime = safeDuration - hookDuration;
+      const remainingCount = totalItems - 1;
+      const segDur = remainingTime / remainingCount;
+      const offsetInRest = clampedTime - hookDuration;
+      const rawIdx = Math.floor(offsetInRest / segDur);
+      activeIdx = Math.min(totalItems - 1, 1 + rawIdx);
+      localProgress = Math.min(1, (offsetInRest - rawIdx * segDur) / segDur);
+    }
+  } else {
+    const segDur = safeDuration / totalItems;
+    activeIdx = Math.min(totalItems - 1, Math.floor(clampedTime / segDur));
+    localProgress = Math.min(1, (clampedTime - activeIdx * segDur) / segDur);
+  }
+
+  const activeSeg = storySegments?.[activeIdx];
+  const activeSentence = sentences[activeIdx] || sentences[0];
+  const activeEmotion: EmotionId = activeSentence?.emotion.id || 'neutral';
+  const sceneSlotIdx = activeSeg
+    ? activeSeg.sceneIndex % scenes.length
+    : activeIdx % scenes.length;
+
+  ctx.clearRect(0, 0, width, height);
+
+  const customImg = customImages[sceneSlotIdx];
+  if (customImg && customImg.complete && customImg.naturalWidth > 0) {
+    const zoom = 1.03 + localProgress * 0.1;
+    const panX = (activeIdx % 2 === 0 ? 1 : -1) * (localProgress - 0.5) * 30;
+    drawCustomPhotoCover(ctx, customImg, width, height, zoom, panX);
+  } else {
+    // Draw animated 2D Claude-style cartoon scene & character!
+    drawCartoonScene(
+      ctx,
+      width,
+      height,
+      scenes[sceneSlotIdx]?.sceneIndex ?? sceneSlotIdx,
+      clampedTime,
+      activeEmotion,
+      isTalking
+    );
+  }
+
+  // Contrast scrims for crisp text readability
+  const topScrim = ctx.createLinearGradient(0, 0, 0, height * 0.23);
+  topScrim.addColorStop(0, 'rgba(7, 10, 15, 0.8)');
+  topScrim.addColorStop(1, 'rgba(7, 10, 15, 0)');
+  ctx.fillStyle = topScrim;
+  ctx.fillRect(0, 0, width, height * 0.23);
+
+  const bottomScrim = ctx.createLinearGradient(0, height * 0.56, 0, height);
+  bottomScrim.addColorStop(0, 'rgba(7, 10, 15, 0)');
+  bottomScrim.addColorStop(0.55, 'rgba(7, 10, 15, 0.72)');
+  bottomScrim.addColorStop(1, 'rgba(7, 10, 15, 0.94)');
+  ctx.fillStyle = bottomScrim;
+  ctx.fillRect(0, height * 0.56, width, height * 0.44);
+
+  const isVertical = aspectRatio === '9:16';
+  const padX = isVertical ? 44 : 72;
+
+  // Fixed Universal Cartoon & Motion-Graphics Explainer Animation (Script-Driven Templates + Live Voice Sync)
+  drawUniversalMotionGraphicsLayer({
+    ctx,
+    width,
+    height,
+    elapsedSec: clampedTime,
+    localProgress,
+    activeIndex: activeIdx,
+    totalItems,
+    text: activeSentence?.text || title || '',
+    emotion: activeEmotion,
+    phase: activeSeg?.phase,
+    isTalking,
+    voiceLevel,
+    aspectRatio,
+    customPhoto: customImg,
+    mode: 'story',
+  });
+
+  // Pro Broadcast HUD & Live Equalizer
+  ctx.save();
+  const hudY = isVertical ? 46 : 34;
+  ctx.fillStyle = 'rgba(11, 13, 17, 0.72)';
+  ctx.strokeStyle = 'rgba(16, 185, 129, 0.42)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.roundRect(padX, hudY, isVertical ? 250 : 270, 34, 999);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#34D399';
+  ctx.font = `700 ${isVertical ? 18 : 17}px "Hind Siliguri", sans-serif`;
+  const phaseLabel = activeSeg ? PHASE_LABELS[activeSeg.phase] : 'ENTIREBAZAR STUDIO';
+  ctx.fillText(`● ${phaseLabel}`, padX + 16, hudY + 23);
+
+  const cleanTitle = title.replace(/[\u{1F300}-\u{1FAFF}]/gu, '').trim().slice(0, 44);
+  ctx.fillStyle = 'rgba(248, 250, 252, 0.96)';
+  ctx.font = `700 ${isVertical ? 26 : 24}px "Hind Siliguri", sans-serif`;
+  ctx.shadowColor = 'rgba(0,0,0,0.65)';
+  ctx.shadowBlur = 8;
+  ctx.fillText(cleanTitle || 'Bangla Voice Story', padX, hudY + 66);
+  ctx.shadowBlur = 0;
+
+  ctx.fillStyle = 'rgba(226, 232, 240, 0.9)';
+  ctx.font = `600 18px "JetBrains Mono", monospace`;
+  ctx.fillText(`${activeIdx + 1}/${totalItems}`, width - padX - 115, hudY + 24);
+
+  const barCount = 5;
+  for (let i = 0; i < barCount; i++) {
+    const amp = isTalking
+      ? 9 + Math.abs(Math.sin(clampedTime * 8 + i * 0.95)) * 22
+      : 5 + Math.abs(Math.sin(clampedTime * 2 + i)) * 5;
+    ctx.fillStyle = isTalking ? '#34D399' : '#64748B';
+    ctx.fillRect(width - padX - (barCount - i) * 9, hudY + 26 - amp, 5, amp);
+  }
+  ctx.restore();
+
+  // Smooth cinema dissolve flash on first 0.35s of a segment
+  if (localProgress > 0 && localProgress < 0.045) {
+    const fadeAlpha = (1 - localProgress / 0.045) * 0.28;
+    ctx.fillStyle = `rgba(11, 13, 17, ${fadeAlpha.toFixed(3)})`;
+    ctx.fillRect(0, 0, width, height);
+  }
+
+  // Karaoke Word-Highlight Glass Subtitle Box
+  if (activeSentence) {
+    const fontSize = isVertical ? 34 : 30;
+    ctx.font = `700 ${fontSize}px "Hind Siliguri", sans-serif`;
+    const maxTextWidth = width - padX * 2 - 48;
+    const subData = getSubtitlePageForTime(
+      ctx,
+      activeSentence.text,
+      maxTextWidth,
+      localProgress
+    );
+
+    const lineHeight = fontSize * 1.42;
+    const boxPadY = 20;
+    const boxHeight = subData.lines.length * lineHeight + boxPadY * 2 + 34;
+    const boxY = height - boxHeight - (isVertical ? 94 : 48);
+
+    ctx.save();
+    ctx.fillStyle = 'rgba(10, 13, 19, 0.88)';
+    ctx.strokeStyle = 'rgba(16, 185, 129, 0.52)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(padX, boxY, width - padX * 2, boxHeight, 20);
+    ctx.fill();
+    ctx.stroke();
+
+    // Accent bar on left of subtitle box
+    ctx.fillStyle = '#10B981';
+    ctx.beginPath();
+    ctx.roundRect(padX + 10, boxY + 18, 4, boxHeight - 36, 4);
+    ctx.fill();
+
+    ctx.fillStyle = '#34D399';
+    ctx.font = `700 ${isVertical ? 19 : 18}px "Hind Siliguri", sans-serif`;
+    ctx.fillText(
+      `${activeSentence.emotion.emoji} ${activeSentence.emotion.label} · ${activeSentence.emotion.banglaLabel}`,
+      padX + 26,
+      boxY + 32
+    );
+
+    ctx.font = `700 ${fontSize}px "Hind Siliguri", sans-serif`;
+    const activeWordTarget = Math.floor(localProgress * Math.max(1, subData.totalWords));
+
+    subData.lines.forEach((line, lineIdx) => {
+      const lineWords = line.split(/\s+/).filter(Boolean);
+      const wordOffset = subData.lineWordOffsets[lineIdx] || 0;
+      let cursorX = padX + 26;
+      const baselineY = boxY + 34 + 42 + lineIdx * lineHeight;
+
+      lineWords.forEach((w, wIdx) => {
+        const globalWordIdx = wordOffset + wIdx;
+        if (globalWordIdx === activeWordTarget && isTalking) {
+          ctx.fillStyle = '#FDE047'; // bright gold for currently spoken word
+        } else if (globalWordIdx < activeWordTarget) {
+          ctx.fillStyle = '#A7F3D0'; // soft emerald for spoken words
+        } else {
+          ctx.fillStyle = '#F8FAFC'; // crisp white for upcoming words
+        }
+
+        const chunk = `${w} `;
+        ctx.fillText(chunk, cursorX, baselineY);
+        cursorX += ctx.measureText(chunk).width;
+      });
+    });
+    ctx.restore();
+  }
+
+  const progressRatio = Math.min(1, clampedTime / safeDuration);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+  ctx.fillRect(0, height - 7, width, 7);
+  ctx.fillStyle = '#10B981';
+  ctx.fillRect(0, height - 7, width * progressRatio, 7);
+}
+
+export function startAmbientMusic(
+  audioCtx: AudioContext,
+  destinationNode?: AudioNode,
+  volume = 0.085
+): () => void {
+  const masterGain = audioCtx.createGain();
+  masterGain.gain.value = volume;
+
+  const filter = audioCtx.createBiquadFilter();
+  filter.type = 'lowpass';
+  filter.frequency.value = 1400;
+
+  masterGain.connect(filter);
+  filter.connect(audioCtx.destination);
+  if (destinationNode) {
+    filter.connect(destinationNode);
+  }
+
+  // Emotional cinematic D-minor storytelling progression (Dm -> Bb -> F -> C)
+  const chords = [
+    [146.83, 220.0, 261.63, 349.23],
+    [116.54, 174.61, 233.08, 293.66],
+    [174.61, 220.0, 261.63, 349.23],
+    [130.81, 196.0, 261.63, 329.63],
+  ];
+
+  let step = 0;
+  let stopped = false;
+
+  const playChord = () => {
+    if (stopped) return;
+    const now = audioCtx.currentTime;
+    const notes = chords[step % chords.length];
+    step += 1;
+
+    // Warm sustained pad
+    notes.forEach((freq, idx) => {
+      const osc = audioCtx.createOscillator();
+      const noteGain = audioCtx.createGain();
+      osc.type = idx === 0 ? 'sine' : 'triangle';
+      osc.frequency.setValueAtTime(freq, now);
+
+      noteGain.gain.setValueAtTime(0.0001, now);
+      noteGain.gain.exponentialRampToValueAtTime(idx === 0 ? 0.22 : 0.075, now + 0.55);
+      noteGain.gain.exponentialRampToValueAtTime(0.0001, now + 2.75);
+
+      osc.connect(noteGain);
+      noteGain.connect(masterGain);
+
+      osc.start(now);
+      osc.stop(now + 2.8);
+    });
+
+    // Gentle piano-like arpeggio accents
+    [1, 2, 3].forEach((nIdx, slot) => {
+      const arpTime = now + slot * 0.65;
+      const arpOsc = audioCtx.createOscillator();
+      const arpGain = audioCtx.createGain();
+      arpOsc.type = 'sine';
+      arpOsc.frequency.setValueAtTime(notes[nIdx] * 2, arpTime);
+
+      arpGain.gain.setValueAtTime(0.0001, arpTime);
+      arpGain.gain.exponentialRampToValueAtTime(0.07, arpTime + 0.04);
+      arpGain.gain.exponentialRampToValueAtTime(0.0001, arpTime + 1.1);
+
+      arpOsc.connect(arpGain);
+      arpGain.connect(masterGain);
+      arpOsc.start(arpTime);
+      arpOsc.stop(arpTime + 1.15);
+    });
+  };
+
+  playChord();
+  const intervalId = window.setInterval(playChord, 2600);
+
+  return () => {
+    stopped = true;
+    window.clearInterval(intervalId);
+    try {
+      masterGain.disconnect();
+      filter.disconnect();
+    } catch {
+      // ignore disconnect errors
+    }
+  };
+}
+
+export interface RecordVideoOptions {
+  aspectRatio: VideoAspectRatio;
+  durationSec: number;
+  scenes: SceneImageSlot[];
+  sentences: AnalyzedSentence[];
+  storySegments?: StorySegment[];
+  title: string;
+  gender: VoiceGender;
+  apiKey: string;
+  voiceProfile?: VoiceReferenceProfile | null;
+  onProgress: (percent: number, currentSec: number, stageLabel?: string) => void;
+  signal?: AbortSignal;
+}
+
+export async function recordVideoBlob(options: RecordVideoOptions): Promise<{
+  blob: Blob;
+  mimeType: string;
+  extension: string;
+}> {
+  const { width, height } = getCanvasDimensions(options.aspectRatio);
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    throw new Error('ভিডিও ক্যানভাস চালু করা যায়নি।');
+  }
+
+  const customImages = await loadCustomSceneImages(options.scenes);
+
+  const audioCtx = new AudioContext();
+  if (audioCtx.state === 'suspended') {
+    await audioCtx.resume();
+  }
+  const streamDest = audioCtx.createMediaStreamDestination();
+  const stopMusic = startAmbientMusic(audioCtx, streamDest, 0.08);
+
+  interface ScheduledVoiceClip {
+    index: number;
+    buffer: AudioBuffer;
+    envelope: Float32Array;
+    rate: number;
+    detuneCents: number;
+    volume: number;
+    isFallback: boolean;
+    startSec: number;
+    endSec: number;
+  }
+
+  const scheduledClips: ScheduledVoiceClip[] = [];
+  const activeSources: AudioBufferSourceNode[] = [];
+  const effectiveGender = options.voiceProfile ? options.voiceProfile.gender : options.gender;
+
+  if (options.sentences.length > 0) {
+    const useCloud = hasValidCloudApiKey(options.apiKey);
+    const effectiveKey = useCloud ? getEffectiveApiKey(options.apiKey) : '';
+    const count = options.sentences.length;
+
+    interface PreparedClipData {
+      buffer: AudioBuffer;
+      rate: number;
+      detuneCents: number;
+      volume: number;
+      isFallback: boolean;
+    }
+
+    const prepared = new Array<PreparedClipData>(count);
+    let completedCount = 0;
+    let nextIdx = 0;
+
+    const synthWorker = async () => {
+      while (nextIdx < count) {
+        const i = nextIdx++;
+        if (options.signal?.aborted) {
+          throw new Error('ভিডিও তৈরি বাতিল করা হয়েছে।');
+        }
+        const s = options.sentences[i];
+        let rawBytes: Uint8Array | null = null;
+        let clipIsCloud = useCloud;
+        let clipIsFallback = false;
+
+        if (useCloud) {
+          try {
+            rawBytes = await synthesizeSentenceWithGoogleCloud(
+              s,
+              effectiveGender,
+              effectiveKey,
+              options.signal
+            );
+          } catch {
+            clipIsCloud = false;
+          }
+        }
+
+        if (!rawBytes) {
+          const synthesized = await synthesizeSentenceWithGemini(
+            s,
+            effectiveGender,
+            options.signal,
+            options.voiceProfile
+          );
+          rawBytes = synthesized.bytes;
+          clipIsFallback = synthesized.isFallback;
+        }
+
+        const decoded = await audioCtx.decodeAudioData(rawBytes.buffer.slice(0) as ArrayBuffer);
+        const tuning = clipIsCloud
+          ? { rate: 1.0, detuneCents: 0 }
+          : getVoicePlaybackTuning(s, effectiveGender, clipIsFallback, options.voiceProfile);
+
+        prepared[i] = {
+          buffer: decoded,
+          rate: tuning.rate,
+          detuneCents: tuning.detuneCents,
+          volume: Math.max(0.15, Math.min(1, s.effectiveVolume)),
+          isFallback: clipIsFallback,
+        };
+
+        completedCount += 1;
+        options.onProgress(
+          Math.round((completedCount / count) * 15),
+          0,
+          `ভয়েস অডিও তৈরি হচ্ছে (${completedCount}/${count})...`
+        );
+      }
+    };
+
+    try {
+      await Promise.all([synthWorker(), synthWorker(), synthWorker()]);
+    } catch (err) {
+      stopMusic();
+      void audioCtx.close();
+      throw err;
+    }
+
+    let cursorSec = 0.25;
+    for (let i = 0; i < count; i++) {
+      const p = prepared[i];
+      const totalPlayFactor = Math.max(0.4, p.rate * Math.pow(2, p.detuneCents / 1200));
+      const clipDuration = p.buffer.duration / totalPlayFactor;
+
+      scheduledClips.push({
+        index: i,
+        buffer: p.buffer,
+        envelope: computeAudioEnvelope(p.buffer, 30),
+        rate: p.rate,
+        detuneCents: p.detuneCents,
+        volume: p.volume,
+        isFallback: p.isFallback,
+        startSec: cursorSec,
+        endSec: cursorSec + clipDuration,
+      });
+
+      cursorSec += clipDuration + 0.35;
+    }
+  }
+
+  const effectiveDurationSec =
+    scheduledClips.length > 0
+      ? Math.max(2, scheduledClips[scheduledClips.length - 1].endSec + 0.8)
+      : options.durationSec;
+
+  const videoStream = canvas.captureStream(30);
+  const combinedStream = new MediaStream([
+    ...videoStream.getVideoTracks(),
+    ...streamDest.stream.getAudioTracks(),
+  ]);
+
+  const preferredTypes = [
+    'video/mp4;codecs=avc1,mp4a.40.2',
+    'video/mp4',
+    'video/webm;codecs=vp9,opus',
+    'video/webm;codecs=vp8,opus',
+    'video/webm',
+  ];
+  const selectedMime =
+    preferredTypes.find((type) => MediaRecorder.isTypeSupported(type)) || 'video/webm';
+  const extension = selectedMime.includes('mp4') ? 'mp4' : 'webm';
+
+  const recorder = new MediaRecorder(combinedStream, {
+    mimeType: selectedMime,
+    videoBitsPerSecond: 1_400_000,
+  });
+
+  const chunks: BlobPart[] = [];
+  recorder.ondataavailable = (e) => {
+    if (e.data && e.data.size > 0) {
+      chunks.push(e.data);
+    }
+  };
+
+  return new Promise((resolve, reject) => {
+    let rafId = 0;
+    const startTime = performance.now();
+
+    const cleanup = () => {
+      window.cancelAnimationFrame(rafId);
+      stopMusic();
+      for (const src of activeSources) {
+        try {
+          src.stop();
+        } catch {
+          // ignore
+        }
+      }
+      combinedStream.getTracks().forEach((t) => t.stop());
+      void audioCtx.close();
+    };
+
+    if (options.signal) {
+      options.signal.addEventListener('abort', () => {
+        if (recorder.state !== 'inactive') {
+          recorder.stop();
+        }
+        cleanup();
+        reject(new Error('ভিডিও তৈরি বাতিল করা হয়েছে।'));
+      });
+    }
+
+    recorder.onstop = () => {
+      cleanup();
+      const blob = new Blob(chunks, { type: selectedMime });
+      resolve({ blob, mimeType: selectedMime, extension });
+    };
+
+    recorder.onerror = () => {
+      cleanup();
+      reject(new Error('ভিডিও রেকর্ড করতে সমস্যা হয়েছে।'));
+    };
+
+    recorder.start(500);
+    const audioBaseTime = audioCtx.currentTime;
+    for (const clip of scheduledClips) {
+      const src = audioCtx.createBufferSource();
+      src.buffer = clip.buffer;
+      src.playbackRate.value = clip.rate;
+      if (clip.detuneCents !== 0) {
+        src.detune.value = clip.detuneCents;
+      }
+
+      connectVoiceMasterChain(audioCtx, src, streamDest, clip.volume, clip.isFallback);
+      src.start(audioBaseTime + clip.startSec);
+      activeSources.push(src);
+    }
+
+    const getSyncState = (elapsedSec: number): {
+      syncedActiveIndex?: number;
+      syncedLocalProgress?: number;
+      isTalking: boolean;
+      voiceLevel: number;
+    } => {
+      if (scheduledClips.length === 0) {
+        return {
+          isTalking: true,
+          voiceLevel: sampleVoiceLevel(null, 0, true, elapsedSec),
+        };
+      }
+
+      if (elapsedSec < scheduledClips[0].startSec) {
+        return {
+          syncedActiveIndex: 0,
+          syncedLocalProgress: 0,
+          isTalking: false,
+          voiceLevel: sampleVoiceLevel(null, 0, false, elapsedSec),
+        };
+      }
+
+      for (let i = 0; i < scheduledClips.length; i++) {
+        const clip = scheduledClips[i];
+        if (elapsedSec >= clip.startSec && elapsedSec <= clip.endSec) {
+          const span = Math.max(0.05, clip.endSec - clip.startSec);
+          const prog = Math.min(1, (elapsedSec - clip.startSec) / span);
+          return {
+            syncedActiveIndex: clip.index,
+            syncedLocalProgress: prog,
+            isTalking: true,
+            voiceLevel: sampleVoiceLevel(clip.envelope, prog, true, elapsedSec),
+          };
+        }
+        const nextClip = scheduledClips[i + 1];
+        if (nextClip && elapsedSec > clip.endSec && elapsedSec < nextClip.startSec) {
+          return {
+            syncedActiveIndex: nextClip.index,
+            syncedLocalProgress: 0,
+            isTalking: false,
+            voiceLevel: sampleVoiceLevel(null, 0, false, elapsedSec),
+          };
+        }
+      }
+
+      const lastClip = scheduledClips[scheduledClips.length - 1];
+      return {
+        syncedActiveIndex: lastClip.index,
+        syncedLocalProgress: 1,
+        isTalking: false,
+        voiceLevel: sampleVoiceLevel(null, 1, false, elapsedSec),
+      };
+    };
+
+    const tick = () => {
+      const elapsedSec = (performance.now() - startTime) / 1000;
+      const sync = getSyncState(elapsedSec);
+
+      renderVideoFrame({
+        ctx,
+        width,
+        height,
+        elapsedSec,
+        totalDurationSec: effectiveDurationSec,
+        scenes: options.scenes,
+        customImages,
+        sentences: options.sentences,
+        storySegments: options.storySegments,
+        title: options.title,
+        aspectRatio: options.aspectRatio,
+        isTalking: sync.isTalking,
+        voiceLevel: sync.voiceLevel,
+        syncedActiveIndex: sync.syncedActiveIndex,
+        syncedLocalProgress: sync.syncedLocalProgress,
+      });
+
+      const pct = Math.min(100, 15 + Math.round((elapsedSec / effectiveDurationSec) * 85));
+      options.onProgress(
+        pct,
+        Math.min(Math.ceil(effectiveDurationSec), Math.floor(elapsedSec)),
+        'প্রো HD ভিডিও রেন্ডার হচ্ছে...'
+      );
+
+      if (elapsedSec >= effectiveDurationSec) {
+        if (recorder.state !== 'inactive') {
+          recorder.stop();
+        }
+        return;
+      }
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    tick();
+  });
+}

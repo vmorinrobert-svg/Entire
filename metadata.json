@@ -1,0 +1,8 @@
+{
+  "name": "Bangla Voice Maker - Text to Voice",
+  "description": "Smart Bangla Text-to-Voice studio with automatic sentence emotion detection, male and female bn-BD voices, speed and pitch controls, ready-made presets, and Google Cloud TTS MP3 export.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
