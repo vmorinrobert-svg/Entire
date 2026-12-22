@@ -8,6 +8,7 @@ import { drawCartoonScene } from './cartoonRenderer';
 import { EMOTION_PROFILES } from './emotionEngine';
 import { drawUniversalMotionGraphicsLayer } from './motionGraphicsEngine';
 import { computeAudioEnvelope, sampleVoiceLevel } from './voiceEnvelope';
+import { fixWebmDuration } from './webmDurationFix';
 import {
   connectVoiceMasterChain,
   getEffectiveApiKey,
@@ -670,6 +671,7 @@ export async function recordVideoBlob(options: RecordVideoOptions): Promise<{
   blob: Blob;
   mimeType: string;
   extension: string;
+  durationSec: number;
 }> {
   const { width, height } = getCanvasDimensions(options.aspectRatio);
   const canvas = document.createElement('canvas');
@@ -829,7 +831,8 @@ export async function recordVideoBlob(options: RecordVideoOptions): Promise<{
   ];
   const selectedMime =
     preferredTypes.find((type) => MediaRecorder.isTypeSupported(type)) || 'video/webm';
-  const extension = selectedMime.includes('mp4') ? 'mp4' : 'webm';
+  const isMp4 = selectedMime.includes('mp4');
+  const extension = isMp4 ? 'mp4' : 'webm';
 
   const recorder = new MediaRecorder(combinedStream, {
     mimeType: selectedMime,
@@ -843,12 +846,29 @@ export async function recordVideoBlob(options: RecordVideoOptions): Promise<{
     }
   };
 
+  let wakeLock: { release?: () => Promise<void> } | null = null;
+  try {
+    const nav = navigator as Navigator & {
+      wakeLock?: { request: (type: 'screen') => Promise<{ release?: () => Promise<void> }> };
+    };
+    if (nav.wakeLock) {
+      wakeLock = await nav.wakeLock.request('screen');
+    }
+  } catch {
+    // ignore unsupported wakeLock
+  }
+
   return new Promise((resolve, reject) => {
     let rafId = 0;
+    let backupTimer = 0;
+    let stopping = false;
+    let aborted = false;
+    let lastRenderPerf = 0;
     const startTime = performance.now();
 
     const cleanup = () => {
       window.cancelAnimationFrame(rafId);
+      window.clearInterval(backupTimer);
       stopMusic();
       for (const src of activeSources) {
         try {
@@ -859,12 +879,21 @@ export async function recordVideoBlob(options: RecordVideoOptions): Promise<{
       }
       combinedStream.getTracks().forEach((t) => t.stop());
       void audioCtx.close();
+      if (wakeLock?.release) {
+        void wakeLock.release().catch(() => {});
+        wakeLock = null;
+      }
     };
 
     if (options.signal) {
       options.signal.addEventListener('abort', () => {
+        aborted = true;
         if (recorder.state !== 'inactive') {
-          recorder.stop();
+          try {
+            recorder.stop();
+          } catch {
+            // ignore
+          }
         }
         cleanup();
         reject(new Error('ভিডিও তৈরি বাতিল করা হয়েছে।'));
@@ -872,9 +901,25 @@ export async function recordVideoBlob(options: RecordVideoOptions): Promise<{
     }
 
     recorder.onstop = () => {
-      cleanup();
-      const blob = new Blob(chunks, { type: selectedMime });
-      resolve({ blob, mimeType: selectedMime, extension });
+      if (aborted) return;
+      void (async () => {
+        try {
+          const rawBlob = new Blob(chunks, { type: selectedMime });
+          const finalBlob = isMp4
+            ? rawBlob
+            : await fixWebmDuration(rawBlob, Math.round((effectiveDurationSec + 0.35) * 1000));
+          cleanup();
+          resolve({
+            blob: finalBlob,
+            mimeType: selectedMime,
+            extension,
+            durationSec: Math.round(effectiveDurationSec),
+          });
+        } catch (err) {
+          cleanup();
+          reject(err instanceof Error ? err : new Error('ভিডিও সেভ করা যায়নি।'));
+        }
+      })();
     };
 
     recorder.onerror = () => {
@@ -882,7 +927,13 @@ export async function recordVideoBlob(options: RecordVideoOptions): Promise<{
       reject(new Error('ভিডিও রেকর্ড করতে সমস্যা হয়েছে।'));
     };
 
-    recorder.start(500);
+    // Use un-sliced recording for MP4 so browser writes complete duration header; 1000ms chunks + WebM EBML duration fix for WebM
+    if (isMp4) {
+      recorder.start();
+    } else {
+      recorder.start(1000);
+    }
+
     const audioBaseTime = audioCtx.currentTime;
     for (const clip of scheduledClips) {
       const src = audioCtx.createBufferSource();
@@ -951,8 +1002,38 @@ export async function recordVideoBlob(options: RecordVideoOptions): Promise<{
       };
     };
 
-    const tick = () => {
-      const elapsedSec = (performance.now() - startTime) / 1000;
+    const stopAtTargetEnd = () => {
+      if (stopping || aborted) return;
+      stopping = true;
+      window.cancelAnimationFrame(rafId);
+      window.clearInterval(backupTimer);
+      try {
+        if (recorder.state === 'recording') {
+          recorder.requestData();
+        }
+      } catch {
+        // ignore requestData errors
+      }
+      window.setTimeout(() => {
+        if (!aborted && recorder.state !== 'inactive') {
+          try {
+            recorder.stop();
+          } catch {
+            // ignore
+          }
+        }
+      }, 220);
+    };
+
+    const renderStep = (fromBackup = false) => {
+      if (stopping || aborted) return;
+      const nowPerf = performance.now();
+      if (fromBackup && nowPerf - lastRenderPerf < 75) return;
+      lastRenderPerf = nowPerf;
+
+      const audioElapsed = Math.max(0, audioCtx.currentTime - audioBaseTime);
+      const wallElapsed = (nowPerf - startTime) / 1000;
+      const elapsedSec = audioElapsed > 0.02 ? audioElapsed : wallElapsed;
       const sync = getSyncState(elapsedSec);
 
       renderVideoFrame({
@@ -973,22 +1054,32 @@ export async function recordVideoBlob(options: RecordVideoOptions): Promise<{
         syncedLocalProgress: sync.syncedLocalProgress,
       });
 
-      const pct = Math.min(100, 15 + Math.round((elapsedSec / effectiveDurationSec) * 85));
+      const pct = Math.min(99, 15 + Math.round((elapsedSec / effectiveDurationSec) * 84));
       options.onProgress(
         pct,
         Math.min(Math.ceil(effectiveDurationSec), Math.floor(elapsedSec)),
         'প্রো HD ভিডিও রেন্ডার হচ্ছে...'
       );
 
-      if (elapsedSec >= effectiveDurationSec) {
-        if (recorder.state !== 'inactive') {
-          recorder.stop();
-        }
-        return;
+      if (elapsedSec >= effectiveDurationSec + 0.35) {
+        options.onProgress(
+          100,
+          Math.ceil(effectiveDurationSec),
+          'ফাইনাল ভিডিও ফাইল প্রস্তুত হচ্ছে...'
+        );
+        stopAtTargetEnd();
       }
-      rafId = window.requestAnimationFrame(tick);
     };
 
-    tick();
+    const rafLoop = () => {
+      if (stopping || aborted) return;
+      renderStep(false);
+      if (!stopping && !aborted) {
+        rafId = window.requestAnimationFrame(rafLoop);
+      }
+    };
+
+    backupTimer = window.setInterval(() => renderStep(true), 100);
+    rafLoop();
   });
 }

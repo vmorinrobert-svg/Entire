@@ -10,12 +10,17 @@ pinned: false
 
 # Entire Creator — Bangla Voice & Video Studio
 
-Full-stack Bangla Voice & Animated Video Studio with embed widget (`/embed.js`) and keep-awake health endpoint (`/api/health`).
+Full-stack Bangla Voice & Animated Video Studio with plug-and-play React + Express modules, embed widget (`/embed.js`), and health endpoint (`/api/health`).
 
-## Render Deploy (Recommended)
+## Modular Integration (For Other Google AI Studio / React Projects)
 
-1. Push this project to GitHub (`render.yaml` is already included).
-2. On **Render.com**, click **New + → Web Service** (or **Blueprint**) and select your repository.
-3. Build Command: `npm install --include=dev && npm run build` | Start Command: `npm start`
-4. Add `GEMINI_API_KEY` in Environment Variables and deploy.
-5. Set a free **UptimeRobot** monitor on `https://<your-app>.onrender.com/api/health` to keep it awake 24/7.
+- **Frontend Component**: `src/components/EntireCreatorStudio.tsx` (`<EntireCreatorStudio embedMode hideHeader hideFooter />`)
+- **Backend API**: `server.ts` exports `registerEntireCreatorApi(app)`
+- **Full AI Handoff Guide**: See [`AI_INTEGRATION_GUIDE.md`](./AI_INTEGRATION_GUIDE.md) for copy-paste mount instructions and module architecture.
+
+## Running Locally / Production
+
+1. `npm install`
+2. Set `GEMINI_API_KEY` in environment variables.
+3. Development: `npm run dev` (Express + Vite middleware on port `3000`)
+4. Production: `npm run build` then `npm start` (`node server.ts`, Node `>=22.18.0`)

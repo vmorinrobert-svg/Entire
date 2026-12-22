@@ -808,8 +808,12 @@ function buildLocalFallbackStory(topic: string) {
   };
 }
 
-async function createServer() {
-  const app = express();
+/**
+ * Plug-and-play Express API registrar for Entire Creator.
+ * Other Google AI Studio apps or Express servers can call `registerEntireCreatorApi(app)`
+ * before mounting frontend static/Vite middleware.
+ */
+export function registerEntireCreatorApi(app: express.Express): void {
   app.set('trust proxy', 1);
 
   // Allow cross-origin API calls & embedding inside external Admin Panels / Service Sites
@@ -1403,6 +1407,8 @@ async function createServer() {
       let accessToken = '';
       let uploadIdToCleanup = '';
       let meta: {
+        expectedSize?: number;
+        durationSec?: number;
         pageId?: string;
         aspectRatio?: string;
         extension?: string;
@@ -1413,15 +1419,9 @@ async function createServer() {
       let videoBuffer: Buffer = Buffer.alloc(0);
 
       if (isJsonBody) {
-        const body = req.body as {
+        const body = req.body as typeof meta & {
           uploadId?: string;
           accessToken?: string;
-          pageId?: string;
-          aspectRatio?: string;
-          extension?: string;
-          title?: string;
-          description?: string;
-          hashtags?: string;
         };
         accessToken = typeof body.accessToken === 'string' ? body.accessToken.trim() : '';
         meta = body;
@@ -1472,15 +1472,127 @@ async function createServer() {
         return;
       }
 
+      if (
+        typeof meta.expectedSize === 'number' &&
+        meta.expectedSize > 0 &&
+        videoBuffer.length !== meta.expectedSize
+      ) {
+        cleanupChunkedUpload(uploadIdToCleanup);
+        res.status(400).json({
+          error: `সম্পূর্ণ ভিডিও সার্ভারে পৌঁছায়নি (${videoBuffer.length}/${meta.expectedSize} bytes)। আবার আপলোড করুন।`,
+        });
+        return;
+      }
+
       const title = (meta.title || 'Bangla Voice Story').slice(0, 250);
       const description = meta.description || '';
       const hashtags = meta.hashtags || '';
       const fullCaption = `${title}\n\n${description}\n\n${hashtags}`.trim();
       const extension = meta.extension === 'mp4' ? 'mp4' : 'webm';
       const isReels = meta.aspectRatio === '9:16';
+      const videoDurationSec = Number(meta.durationSec || 0);
 
       const uploadAsStandardPageVideo = async () => {
         const mime = extension === 'mp4' ? 'video/mp4' : 'video/webm';
+
+        // Use Meta's chunked resumable upload for >8MB full-length videos so uploads never truncate or time out
+        if (videoBuffer.length > 8 * 1024 * 1024) {
+          try {
+            const startForm = new URLSearchParams({
+              upload_phase: 'start',
+              file_size: String(videoBuffer.length),
+              access_token: accessToken,
+            });
+            const startRes = await fetch(
+              `https://graph-video.facebook.com/v21.0/${encodeURIComponent(pageId)}/videos`,
+              { method: 'POST', body: startForm }
+            );
+            const startJson = await safeParseFetchJson<{
+              upload_session_id?: string;
+              video_id?: string;
+              start_offset?: string;
+              end_offset?: string;
+              error?: { message?: string };
+            }>(startRes, 'Facebook Resumable Start');
+
+            if (startRes.ok && startJson.upload_session_id) {
+              let startOffset = Number(startJson.start_offset || 0);
+              let endOffset = Number(
+                startJson.end_offset || Math.min(videoBuffer.length, 4 * 1024 * 1024)
+              );
+
+              while (startOffset < videoBuffer.length) {
+                const sliceEnd = Math.min(
+                  videoBuffer.length,
+                  Math.max(startOffset + 1, endOffset || startOffset + 4 * 1024 * 1024)
+                );
+                const chunkForm = new FormData();
+                chunkForm.append('upload_phase', 'transfer');
+                chunkForm.append('upload_session_id', startJson.upload_session_id);
+                chunkForm.append('start_offset', String(startOffset));
+                chunkForm.append(
+                  'video_file_chunk',
+                  new Blob([new Uint8Array(videoBuffer.subarray(startOffset, sliceEnd))], {
+                    type: mime,
+                  }),
+                  `chunk-${startOffset}.${extension}`
+                );
+                chunkForm.append('access_token', accessToken);
+
+                const transferRes = await fetch(
+                  `https://graph-video.facebook.com/v21.0/${encodeURIComponent(pageId)}/videos`,
+                  { method: 'POST', body: chunkForm }
+                );
+                const transferJson = await safeParseFetchJson<{
+                  start_offset?: string;
+                  end_offset?: string;
+                  error?: { message?: string };
+                }>(transferRes, 'Facebook Resumable Transfer');
+
+                if (!transferRes.ok) {
+                  throw new Error(transferJson.error?.message || 'Chunk transfer failed');
+                }
+                const nextStart = Number(transferJson.start_offset || sliceEnd);
+                const nextEnd = Number(transferJson.end_offset || nextStart + 4 * 1024 * 1024);
+                if (nextStart <= startOffset) {
+                  startOffset = sliceEnd;
+                  endOffset = startOffset + 4 * 1024 * 1024;
+                } else {
+                  startOffset = nextStart;
+                  endOffset = nextEnd;
+                }
+              }
+
+              const finishForm = new URLSearchParams({
+                upload_phase: 'finish',
+                upload_session_id: startJson.upload_session_id,
+                title,
+                description: fullCaption,
+                access_token: accessToken,
+              });
+              const finishRes = await fetch(
+                `https://graph-video.facebook.com/v21.0/${encodeURIComponent(pageId)}/videos`,
+                { method: 'POST', body: finishForm }
+              );
+              const finishJson = await safeParseFetchJson<{
+                success?: boolean;
+                error?: { message?: string };
+              }>(finishRes, 'Facebook Resumable Finish');
+
+              if (finishRes.ok && finishJson.success && startJson.video_id) {
+                return {
+                  ok: true,
+                  videoId: startJson.video_id,
+                  postUrl: `https://www.facebook.com/${pageId}/videos/${startJson.video_id}`,
+                  message: 'Posted Successfully ✅',
+                };
+              }
+            }
+          } catch {
+            // Fall back cleanly to standard multipart upload below
+          }
+        }
+
         const formData = new FormData();
         formData.append(
           'source',
@@ -1519,7 +1631,8 @@ async function createServer() {
       };
 
       try {
-        if (isReels) {
+        // Meta Reels strictly caps at 90s; route longer 2-3 minute videos directly to full Page Video so nothing gets truncated
+        if (isReels && (videoDurationSec <= 0 || videoDurationSec <= 88)) {
           try {
             const startParams = new URLSearchParams({
               upload_phase: 'start',
@@ -2287,6 +2400,8 @@ async function createServer() {
       let uploadIdToCleanup = '';
       let meta: {
         uploadId?: string;
+        expectedSize?: number;
+        durationSec?: number;
         platforms?: { facebook?: boolean; youtube?: boolean; tiktok?: boolean };
         tokens?: { facebookToken?: string; youtubeToken?: string; tiktokToken?: string };
         aspectRatio?: string;
@@ -2331,11 +2446,24 @@ async function createServer() {
         videoBuffer = payloadBuf.subarray(4 + metaLen);
       }
 
+      if (
+        typeof meta.expectedSize === 'number' &&
+        meta.expectedSize > 0 &&
+        videoBuffer.length !== meta.expectedSize
+      ) {
+        cleanupChunkedUpload(uploadIdToCleanup);
+        res.status(400).json({
+          error: `সম্পূর্ণ ভিডিও সার্ভারে পৌঁছায়নি (${videoBuffer.length}/${meta.expectedSize} bytes)। আবার আপলোড করুন।`,
+        });
+        return;
+      }
+
       const title = (meta.title || 'Entire Creator Video').slice(0, 100);
       const fullCaption = `${title}\n\n${meta.description || ''}\n\n${meta.hashtags || ''}`.trim();
       const extension = meta.extension === 'mp4' ? 'mp4' : 'webm';
       const mimeType = extension === 'mp4' ? 'video/mp4' : 'video/webm';
       const isReels = meta.aspectRatio === '9:16';
+      const videoDurationSec = Number(meta.durationSec || 0);
 
       const thumbBuffer =
         typeof meta.thumbBase64 === 'string' && meta.thumbBase64.length > 20
@@ -2361,6 +2489,100 @@ async function createServer() {
         try {
           const page = await resolveFacebookPage(fbToken);
           const uploadStandardVideo = async () => {
+            if (videoBuffer.length > 8 * 1024 * 1024 && !thumbBuffer) {
+              try {
+                const startForm = new URLSearchParams({
+                  upload_phase: 'start',
+                  file_size: String(videoBuffer.length),
+                  access_token: page.pageAccessToken,
+                });
+                const startRes = await fetch(
+                  `https://graph-video.facebook.com/v21.0/${encodeURIComponent(page.pageId)}/videos`,
+                  { method: 'POST', body: startForm }
+                );
+                const startJson = await safeParseFetchJson<{
+                  upload_session_id?: string;
+                  video_id?: string;
+                  start_offset?: string;
+                  end_offset?: string;
+                  error?: { message?: string };
+                }>(startRes, 'Facebook Resumable Start');
+
+                if (startRes.ok && startJson.upload_session_id) {
+                  let startOffset = Number(startJson.start_offset || 0);
+                  let endOffset = Number(
+                    startJson.end_offset || Math.min(videoBuffer.length, 4 * 1024 * 1024)
+                  );
+                  while (startOffset < videoBuffer.length) {
+                    const sliceEnd = Math.min(
+                      videoBuffer.length,
+                      Math.max(startOffset + 1, endOffset || startOffset + 4 * 1024 * 1024)
+                    );
+                    const chunkForm = new FormData();
+                    chunkForm.append('upload_phase', 'transfer');
+                    chunkForm.append('upload_session_id', startJson.upload_session_id);
+                    chunkForm.append('start_offset', String(startOffset));
+                    chunkForm.append(
+                      'video_file_chunk',
+                      new Blob([new Uint8Array(videoBuffer.subarray(startOffset, sliceEnd))], {
+                        type: mimeType,
+                      }),
+                      `chunk-${startOffset}.${extension}`
+                    );
+                    chunkForm.append('access_token', page.pageAccessToken);
+
+                    const transferRes = await fetch(
+                      `https://graph-video.facebook.com/v21.0/${encodeURIComponent(page.pageId)}/videos`,
+                      { method: 'POST', body: chunkForm }
+                    );
+                    const transferJson = await safeParseFetchJson<{
+                      start_offset?: string;
+                      end_offset?: string;
+                      error?: { message?: string };
+                    }>(transferRes, 'Facebook Resumable Transfer');
+                    if (!transferRes.ok) {
+                      throw new Error(transferJson.error?.message || 'Chunk transfer failed');
+                    }
+                    const nextStart = Number(transferJson.start_offset || sliceEnd);
+                    const nextEnd = Number(transferJson.end_offset || nextStart + 4 * 1024 * 1024);
+                    if (nextStart <= startOffset) {
+                      startOffset = sliceEnd;
+                      endOffset = startOffset + 4 * 1024 * 1024;
+                    } else {
+                      startOffset = nextStart;
+                      endOffset = nextEnd;
+                    }
+                  }
+
+                  const finishForm = new URLSearchParams({
+                    upload_phase: 'finish',
+                    upload_session_id: startJson.upload_session_id,
+                    title,
+                    description: fullCaption,
+                    access_token: page.pageAccessToken,
+                  });
+                  const finishRes = await fetch(
+                    `https://graph-video.facebook.com/v21.0/${encodeURIComponent(page.pageId)}/videos`,
+                    { method: 'POST', body: finishForm }
+                  );
+                  const finishJson = await safeParseFetchJson<{
+                    success?: boolean;
+                    error?: { message?: string };
+                  }>(finishRes, 'Facebook Resumable Finish');
+                  if (finishRes.ok && finishJson.success && startJson.video_id) {
+                    return {
+                      platform: 'facebook' as const,
+                      ok: true,
+                      message: `✅ Facebook (${page.pageName}) সম্পূর্ণ ভিডিও পোস্ট সম্পন্ন!`,
+                      url: `https://www.facebook.com/${page.pageId}/videos/${startJson.video_id}`,
+                    };
+                  }
+                }
+              } catch {
+                // fallback to multipart FormData below
+              }
+            }
+
             const form = new FormData();
             form.append(
               'source',
@@ -2397,7 +2619,7 @@ async function createServer() {
             };
           };
 
-          if (isReels && !thumbBuffer) {
+          if (isReels && !thumbBuffer && !(videoDurationSec > 88)) {
             try {
               const startParams = new URLSearchParams({
                 upload_phase: 'start',
@@ -2658,6 +2880,11 @@ async function createServer() {
       }
     }
   );
+}
+
+async function createServer() {
+  const app = express();
+  registerEntireCreatorApi(app);
 
   if (isProduction) {
     const distPath = path.resolve(__dirname, 'dist');

@@ -124,7 +124,11 @@ export function ExtraCreatorSuite({ googleApiKey, voiceProfile = null }: ExtraCr
   const [isRecording, setIsRecording] = useState<boolean>(false);
   const [recordPct, setRecordPct] = useState<number>(0);
   const [recordLabel, setRecordLabel] = useState<string>('');
-  const [cachedVideo, setCachedVideo] = useState<{ blob: Blob; extension: string } | null>(null);
+  const [cachedVideo, setCachedVideo] = useState<{
+    blob: Blob;
+    extension: string;
+    durationSec?: number;
+  } | null>(null);
 
   // 18. 3-Platform Checkboxes & Results
   const [postFb, setPostFb] = useState<boolean>(true);
@@ -751,7 +755,11 @@ export function ExtraCreatorSuite({ googleApiKey, voiceProfile = null }: ExtraCr
       });
   };
 
-  const ensureExportedSpecialVideo = async (): Promise<{ blob: Blob; extension: string }> => {
+  const ensureExportedSpecialVideo = async (): Promise<{
+    blob: Blob;
+    extension: string;
+    durationSec?: number;
+  }> => {
     if (cachedVideo) return cachedVideo;
     if (!activePackage) {
       throw new Error('আগে উপরের যেকোনো একটি মোড (Viral / Product Ad / Natok / Jhogra) থেকে ভিডিও বানান।');
@@ -790,7 +798,7 @@ export function ExtraCreatorSuite({ googleApiKey, voiceProfile = null }: ExtraCr
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
-      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
       setStudioNotice('ভিডিও সফলভাবে ডাউনলোড হয়েছে!');
     } catch (err) {
       setStudioNotice(err instanceof Error ? err.message : 'ভিডিও ডাউনলোড করা যায়নি।');
@@ -822,11 +830,12 @@ export function ExtraCreatorSuite({ googleApiKey, voiceProfile = null }: ExtraCr
     setStudioNotice('ভিডিও রেন্ডার করে নির্বাচিত প্ল্যাটফর্মগুলোতে আপলোড করা হচ্ছে...');
 
     try {
-      const { blob, extension } = await ensureExportedSpecialVideo();
+      const { blob, extension, durationSec } = await ensureExportedSpecialVideo();
       const results = await publishToMultiplePlatforms({
         videoBlob: blob,
         extension,
         aspectRatio,
+        durationSec,
         title: activePackage.title,
         description: activePackage.caption,
         hashtags: activePackage.hashtags,

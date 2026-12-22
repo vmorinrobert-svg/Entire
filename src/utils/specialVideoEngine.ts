@@ -4,6 +4,7 @@ import { EMOTION_PROFILES } from './emotionEngine';
 import { safeReadJsonResponse, uploadVideoInChunksIfLarge } from './facebookPublisher';
 import { drawUniversalMotionGraphicsLayer } from './motionGraphicsEngine';
 import { computeAudioEnvelope, sampleVoiceLevel } from './voiceEnvelope';
+import { fixWebmDuration } from './webmDurationFix';
 import {
   connectVoiceMasterChain,
   getEffectiveApiKey,
@@ -462,7 +463,7 @@ export async function recordSpecialVideoBlob(options: {
   googleApiKey: string;
   voiceProfile?: VoiceReferenceProfile | null;
   onProgress: (pct: number, label: string) => void;
-}): Promise<{ blob: Blob; extension: string }> {
+}): Promise<{ blob: Blob; extension: string; durationSec: number }> {
   const { width, height } = getCanvasDimensions(options.aspectRatio);
   const canvas = document.createElement('canvas');
   canvas.width = width;
@@ -608,7 +609,8 @@ export async function recordSpecialVideoBlob(options: {
     'video/webm',
   ];
   const selectedMime = preferred.find((t) => MediaRecorder.isTypeSupported(t)) || 'video/webm';
-  const extension = selectedMime.includes('mp4') ? 'mp4' : 'webm';
+  const isMp4 = selectedMime.includes('mp4');
+  const extension = isMp4 ? 'mp4' : 'webm';
 
   const recorder = new MediaRecorder(combinedStream, {
     mimeType: selectedMime,
@@ -620,13 +622,29 @@ export async function recordSpecialVideoBlob(options: {
     if (e.data && e.data.size > 0) chunks.push(e.data);
   };
 
+  let wakeLock: { release?: () => Promise<void> } | null = null;
+  try {
+    const nav = navigator as Navigator & {
+      wakeLock?: { request: (type: 'screen') => Promise<{ release?: () => Promise<void> }> };
+    };
+    if (nav.wakeLock) {
+      wakeLock = await nav.wakeLock.request('screen');
+    }
+  } catch {
+    // ignore unsupported wakeLock
+  }
+
   return new Promise((resolve, reject) => {
     let rafId = 0;
+    let backupTimer = 0;
+    let stopping = false;
+    let lastRenderPerf = 0;
     const sources: AudioBufferSourceNode[] = [];
     const startTime = performance.now();
 
     const cleanup = () => {
       window.cancelAnimationFrame(rafId);
+      window.clearInterval(backupTimer);
       stopMusic();
       sources.forEach((src) => {
         try {
@@ -637,18 +655,42 @@ export async function recordSpecialVideoBlob(options: {
       });
       combinedStream.getTracks().forEach((t) => t.stop());
       void audioCtx.close();
+      if (wakeLock?.release) {
+        void wakeLock.release().catch(() => {});
+        wakeLock = null;
+      }
     };
 
     recorder.onstop = () => {
-      cleanup();
-      resolve({ blob: new Blob(chunks, { type: selectedMime }), extension });
+      void (async () => {
+        try {
+          const rawBlob = new Blob(chunks, { type: selectedMime });
+          const finalBlob = isMp4
+            ? rawBlob
+            : await fixWebmDuration(rawBlob, Math.round((totalDur + 0.35) * 1000));
+          cleanup();
+          resolve({
+            blob: finalBlob,
+            extension,
+            durationSec: Math.round(totalDur),
+          });
+        } catch (err) {
+          cleanup();
+          reject(err instanceof Error ? err : new Error('ভিডিও সেভ করা যায়নি।'));
+        }
+      })();
     };
     recorder.onerror = () => {
       cleanup();
       reject(new Error('ভিডিও রেকর্ড ব্যর্থ হয়েছে।'));
     };
 
-    recorder.start(500);
+    if (isMp4) {
+      recorder.start();
+    } else {
+      recorder.start(1000);
+    }
+
     const baseAudioTime = audioCtx.currentTime;
     for (const clip of clips) {
       const src = audioCtx.createBufferSource();
@@ -664,8 +706,37 @@ export async function recordSpecialVideoBlob(options: {
       }
     }
 
-    const tick = () => {
-      const elapsed = (performance.now() - startTime) / 1000;
+    const stopAtEnd = () => {
+      if (stopping) return;
+      stopping = true;
+      window.cancelAnimationFrame(rafId);
+      window.clearInterval(backupTimer);
+      try {
+        if (recorder.state === 'recording') recorder.requestData();
+      } catch {
+        // ignore
+      }
+      window.setTimeout(() => {
+        if (recorder.state !== 'inactive') {
+          try {
+            recorder.stop();
+          } catch {
+            // ignore
+          }
+        }
+      }, 220);
+    };
+
+    const renderStep = (fromBackup = false) => {
+      if (stopping) return;
+      const nowPerf = performance.now();
+      if (fromBackup && nowPerf - lastRenderPerf < 75) return;
+      lastRenderPerf = nowPerf;
+
+      const audioElapsed = Math.max(0, audioCtx.currentTime - baseAudioTime);
+      const wallElapsed = (nowPerf - startTime) / 1000;
+      const elapsed = audioElapsed > 0.02 ? audioElapsed : wallElapsed;
+
       let activeIndex = 0;
       let localProgress = 0;
       let isTalking = false;
@@ -702,18 +773,26 @@ export async function recordSpecialVideoBlob(options: {
       });
 
       options.onProgress(
-        Math.min(100, 20 + Math.round((elapsed / totalDur) * 80)),
+        Math.min(99, 20 + Math.round((elapsed / totalDur) * 79)),
         'প্রো ভিডিও রেন্ডার হচ্ছে...'
       );
 
-      if (elapsed >= totalDur) {
-        if (recorder.state !== 'inactive') recorder.stop();
-        return;
+      if (elapsed >= totalDur + 0.35) {
+        options.onProgress(100, 'ফাইনাল ভিডিও প্রস্তুত হচ্ছে...');
+        stopAtEnd();
       }
-      rafId = window.requestAnimationFrame(tick);
     };
 
-    tick();
+    const rafLoop = () => {
+      if (stopping) return;
+      renderStep(false);
+      if (!stopping) {
+        rafId = window.requestAnimationFrame(rafLoop);
+      }
+    };
+
+    backupTimer = window.setInterval(() => renderStep(true), 100);
+    rafLoop();
   });
 }
 
@@ -721,6 +800,7 @@ export async function publishToMultiplePlatforms(params: {
   videoBlob: Blob;
   extension: string;
   aspectRatio: VideoAspectRatio;
+  durationSec?: number;
   title: string;
   description: string;
   hashtags: string;
@@ -736,6 +816,8 @@ export async function publishToMultiplePlatforms(params: {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           uploadId,
+          expectedSize: params.videoBlob.size,
+          durationSec: params.durationSec,
           platforms: params.platforms,
           tokens: params.tokens,
           aspectRatio: params.aspectRatio,
@@ -748,6 +830,8 @@ export async function publishToMultiplePlatforms(params: {
       })
     : await (async () => {
         const metaJson = JSON.stringify({
+          expectedSize: params.videoBlob.size,
+          durationSec: params.durationSec,
           platforms: params.platforms,
           tokens: params.tokens,
           aspectRatio: params.aspectRatio,

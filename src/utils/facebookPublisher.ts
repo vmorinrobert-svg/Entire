@@ -71,21 +71,36 @@ export async function uploadVideoInChunksIfLarge(videoBlob: Blob): Promise<strin
 
   for (let i = 0; i < totalChunks; i++) {
     const slice = videoBlob.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE);
-    const res = await fetch('/api/upload-chunk', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/octet-stream',
-        'x-upload-id': uploadId,
-        'x-chunk-index': String(i),
-      },
-      body: slice,
-    });
-    const parsed = await safeReadJsonResponse<{ ok?: boolean; error?: string }>(
-      res,
-      'ভিডিও আপলোড'
-    );
-    if (!res.ok || !parsed.ok) {
-      throw new Error(parsed.error || `ভিডিও অংশ আপলোড ব্যর্থ (HTTP ${res.status})`);
+    let lastErr: Error | null = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const res = await fetch('/api/upload-chunk', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/octet-stream',
+            'x-upload-id': uploadId,
+            'x-chunk-index': String(i),
+          },
+          body: slice,
+        });
+        const parsed = await safeReadJsonResponse<{ ok?: boolean; error?: string }>(
+          res,
+          'ভিডিও আপলোড'
+        );
+        if (!res.ok || !parsed.ok) {
+          throw new Error(parsed.error || `ভিডিও অংশ আপলোড ব্যর্থ (HTTP ${res.status})`);
+        }
+        lastErr = null;
+        break;
+      } catch (err) {
+        lastErr = err instanceof Error ? err : new Error(String(err));
+        if (attempt < 2) {
+          await new Promise((r) => setTimeout(r, 600 * (attempt + 1)));
+        }
+      }
+    }
+    if (lastErr) {
+      throw lastErr;
     }
   }
 
@@ -139,6 +154,7 @@ export async function publishVideoToFacebookPage(params: {
   videoBlob: Blob;
   extension: string;
   aspectRatio: VideoAspectRatio;
+  durationSec?: number;
   title: string;
   description: string;
   hashtags: string;
@@ -163,6 +179,8 @@ export async function publishVideoToFacebookPage(params: {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           uploadId,
+          expectedSize: params.videoBlob.size,
+          durationSec: params.durationSec,
           accessToken,
           pageId,
           aspectRatio: params.aspectRatio,
@@ -179,6 +197,8 @@ export async function publishVideoToFacebookPage(params: {
           'x-fb-token': accessToken,
           'x-fb-meta': utf8ToBase64(
             JSON.stringify({
+              expectedSize: params.videoBlob.size,
+              durationSec: params.durationSec,
               pageId,
               aspectRatio: params.aspectRatio,
               extension: params.extension,

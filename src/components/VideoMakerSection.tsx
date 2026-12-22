@@ -106,6 +106,7 @@ export function VideoMakerSection({
   const [recordedVideo, setRecordedVideo] = useState<{
     blob: Blob;
     extension: string;
+    durationSec: number;
   } | null>(null);
   const [isRecording, setIsRecording] = useState<boolean>(false);
   const [recordProgress, setRecordProgress] = useState<number>(0);
@@ -636,7 +637,7 @@ export function VideoMakerSection({
 
         setIsPostingFb(true);
         try {
-          const { blob, extension } = await ensureVideoBlob({
+          const { blob, extension, durationSec: recordedDuration } = await ensureVideoBlob({
             sentences: sentencesFromStory,
             segments: storyPkg.segments,
             title: storyPkg.title,
@@ -649,6 +650,7 @@ export function VideoMakerSection({
             videoBlob: blob,
             extension,
             aspectRatio,
+            durationSec: recordedDuration,
             title: storyPkg.title,
             description: storyPkg.caption,
             hashtags: storyPkg.hashtags,
@@ -709,6 +711,7 @@ export function VideoMakerSection({
     }): Promise<{
       blob: Blob;
       extension: string;
+      durationSec: number;
     }> => {
       if (!overrides && recordedVideo) return recordedVideo;
 
@@ -751,7 +754,11 @@ export function VideoMakerSection({
           },
         });
 
-        const cached = { blob: result.blob, extension: result.extension };
+        const cached = {
+          blob: result.blob,
+          extension: result.extension,
+          durationSec: result.durationSec,
+        };
         setRecordedVideo(cached);
         setVideoNotice(null);
         return cached;
@@ -790,7 +797,7 @@ export function VideoMakerSection({
       document.body.appendChild(anchor);
       anchor.click();
       document.body.removeChild(anchor);
-      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
       setVideoNotice('ভিডিও ফাইল সফলভাবে ডাউনলোড হয়েছে!');
     } catch (err) {
       setVideoNotice(err instanceof Error ? err.message : 'ভিডিও ডাউনলোড করা যায়নি।');
@@ -837,13 +844,14 @@ export function VideoMakerSection({
         return;
       }
 
-      const { blob, extension } = await ensureVideoBlob();
+      const { blob, extension, durationSec: recordedDuration } = await ensureVideoBlob();
       setVideoNotice(`${targetPage.pageName} Page-এ অটো Title, Caption ও Hashtags সহ আপলোড হচ্ছে...`);
 
       const res = await publishVideoToFacebookPage({
         videoBlob: blob,
         extension,
         aspectRatio,
+        durationSec: recordedDuration,
         title,
         description,
         hashtags,
