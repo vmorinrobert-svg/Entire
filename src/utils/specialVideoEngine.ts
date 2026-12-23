@@ -1,6 +1,17 @@
-import type { AnalyzedSentence, EmotionId, VoiceReferenceProfile } from '../types/voice';
+import type {
+  AnalyzedSentence,
+  EmotionId,
+  StudioMusicMood,
+  VoiceCharacterRole,
+  VoiceReferenceProfile,
+} from '../types/voice';
 import { drawCartoonCharacter, drawCartoonScene } from './cartoonRenderer';
 import { EMOTION_PROFILES } from './emotionEngine';
+import {
+  drawAiDirectorAndWatermarkOverlay,
+  exportVideoWithFastWebCodecs,
+  startStudioMusicTrack,
+} from './fastVideoExporter';
 import { safeReadJsonResponse, uploadVideoInChunksIfLarge } from './facebookPublisher';
 import { drawUniversalMotionGraphicsLayer } from './motionGraphicsEngine';
 import { computeAudioEnvelope, sampleVoiceLevel } from './voiceEnvelope';
@@ -17,12 +28,20 @@ import {
   DEFAULT_SCENE_IMAGES,
   getCanvasDimensions,
   PHASE_LABELS,
-  startAmbientMusic,
   type StoryPhase,
   type VideoAspectRatio,
 } from './videoMakerEngine';
 
-export type SpecialVideoMode = 'viral' | 'product_ad' | 'natok' | 'jhogra' | 'part2';
+export type SpecialVideoMode =
+  | 'viral'
+  | 'product_ad'
+  | 'natok'
+  | 'jhogra'
+  | 'part2'
+  | 'school'
+  | 'complaint'
+  | 'islamic'
+  | 'baby_rhyme';
 export type FunnySfxType = 'none' | 'boing' | 'rimshot' | 'whoosh' | 'horn';
 
 export interface SpecialSegment {
@@ -87,7 +106,7 @@ export interface MultiPublishPlatformResult {
  * Synthesizes funny comic sound effects cleanly via Web Audio API (no external audio assets needed).
  */
 export function playFunnySoundEffect(
-  audioCtx: AudioContext,
+  audioCtx: BaseAudioContext,
   sfx: FunnySfxType,
   destinationNode?: AudioNode,
   startOffsetSec = 0
@@ -96,8 +115,11 @@ export function playFunnySoundEffect(
   const now = audioCtx.currentTime + startOffsetSec;
   const master = audioCtx.createGain();
   master.gain.value = 0.24;
-  master.connect(audioCtx.destination);
-  if (destinationNode) master.connect(destinationNode);
+  if (destinationNode) {
+    master.connect(destinationNode);
+  } else {
+    master.connect(audioCtx.destination);
+  }
 
   if (sfx === 'boing') {
     const osc = audioCtx.createOscillator();
@@ -197,6 +219,7 @@ export interface SpecialFrameRenderParams {
   isTalking: boolean;
   voiceLevel?: number;
   aspectRatio: VideoAspectRatio;
+  isPro?: boolean;
 }
 
 export function renderSpecialVideoFrame({
@@ -212,6 +235,7 @@ export function renderSpecialVideoFrame({
   isTalking,
   voiceLevel,
   aspectRatio,
+  isPro = false,
 }: SpecialFrameRenderParams): void {
   const seg = pkg.segments[activeIndex] || pkg.segments[0];
   if (!seg) return;
@@ -223,11 +247,60 @@ export function renderSpecialVideoFrame({
 
   ctx.clearRect(0, 0, width, height);
 
-  if (pkg.mode === 'product_ad' && productImages.length > 0) {
-    // Showcase uploaded product image with Ken Burns zoom + studio backdrop
+  const isSpecialtyPhotoMode =
+    (pkg.mode === 'product_ad' ||
+      pkg.mode === 'school' ||
+      pkg.mode === 'complaint' ||
+      pkg.mode === 'baby_rhyme') &&
+    productImages.length > 0;
+
+  if (pkg.mode === 'islamic') {
+    const grad = ctx.createLinearGradient(0, 0, 0, height);
+    grad.addColorStop(0, '#042F2E');
+    grad.addColorStop(0.55, '#0F172A');
+    grad.addColorStop(1, '#022C22');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, width, height);
+
+    // Warm crescent moon & starry glow
+    ctx.save();
+    ctx.fillStyle = 'rgba(253, 224, 71, 0.22)';
+    ctx.beginPath();
+    ctx.arc(width * 0.78, height * 0.2, 54, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#042F2E';
+    ctx.beginPath();
+    ctx.arc(width * 0.805, height * 0.19, 44, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    drawCartoonCharacter(ctx, {
+      x: cx,
+      y: cy + height * 0.04,
+      scale: Math.min(width, height) / 520,
+      emotion: seg.emotion,
+      time: elapsedSec,
+      isTalking,
+      action: 'idle',
+      shirtColor: '#059669',
+      hairStyle: 'host',
+    });
+  } else if (isSpecialtyPhotoMode) {
+    // Showcase uploaded shop / school / complaint / baby photo with themed backdrop
     const bg = ctx.createLinearGradient(0, 0, width, height);
-    bg.addColorStop(0, '#121927');
-    bg.addColorStop(1, '#091410');
+    if (pkg.mode === 'complaint') {
+      bg.addColorStop(0, '#450A0A');
+      bg.addColorStop(1, '#111827');
+    } else if (pkg.mode === 'baby_rhyme') {
+      bg.addColorStop(0, '#312E81');
+      bg.addColorStop(1, '#831843');
+    } else if (pkg.mode === 'school') {
+      bg.addColorStop(0, '#064E3B');
+      bg.addColorStop(1, '#1E293B');
+    } else {
+      bg.addColorStop(0, '#121927');
+      bg.addColorStop(1, '#091410');
+    }
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, width, height);
 
@@ -454,6 +527,20 @@ export function renderSpecialVideoFrame({
   ctx.fillRect(0, height - 7, width, 7);
   ctx.fillStyle = '#10B981';
   ctx.fillRect(0, height - 7, width * ratio, 7);
+
+  drawAiDirectorAndWatermarkOverlay({
+    ctx,
+    width,
+    height,
+    elapsedSec,
+    cue:
+      pkg.mode === 'baby_rhyme'
+        ? { effect: 'sparkles' }
+        : pkg.mode === 'complaint'
+          ? { effect: 'spotlight' }
+          : undefined,
+    isPro,
+  });
 }
 
 export async function recordSpecialVideoBlob(options: {
@@ -462,21 +549,21 @@ export async function recordSpecialVideoBlob(options: {
   productImages: HTMLImageElement[];
   googleApiKey: string;
   voiceProfile?: VoiceReferenceProfile | null;
+  voiceRole?: VoiceCharacterRole;
+  languageRegion?: string;
+  musicMood?: StudioMusicMood;
+  isPro4K?: boolean;
   onProgress: (pct: number, label: string) => void;
 }): Promise<{ blob: Blob; extension: string; durationSec: number }> {
   const { width, height } = getCanvasDimensions(options.aspectRatio);
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('ভিডিও ক্যানভাস তৈরি করা যায়নি।');
+  const musicMood: StudioMusicMood = options.musicMood || (options.pkg.mode === 'baby_rhyme' ? 'funny' : 'ambient');
+  const isPro4K = Boolean(options.isPro4K);
 
   const audioCtx = new AudioContext();
   if (audioCtx.state === 'suspended') {
     await audioCtx.resume();
   }
   const streamDest = audioCtx.createMediaStreamDestination();
-  const stopMusic = startAmbientMusic(audioCtx, streamDest, 0.08);
 
   const sentences = specialSegmentsToSentences(options.pkg.segments);
   const useCloud = hasValidCloudApiKey(options.googleApiKey);
@@ -541,7 +628,9 @@ export async function recordSpecialVideoBlob(options: {
           s,
           segGender,
           undefined,
-          effectiveProfile
+          effectiveProfile,
+          isDualVoiceMode ? segGender : options.voiceRole,
+          options.languageRegion
         );
         rawBytes = res.bytes;
         isFallback = res.isFallback;
@@ -550,7 +639,13 @@ export async function recordSpecialVideoBlob(options: {
       const decoded = await audioCtx.decodeAudioData(rawBytes.buffer.slice(0) as ArrayBuffer);
       const tuning = isCloud
         ? { rate: 1.0, detuneCents: 0 }
-        : getVoicePlaybackTuning(s, segGender, isFallback, effectiveProfile);
+        : getVoicePlaybackTuning(
+            s,
+            segGender,
+            isFallback,
+            effectiveProfile,
+            isDualVoiceMode ? segGender : options.voiceRole
+          );
 
       prepared[i] = {
         buffer: decoded,
@@ -570,7 +665,7 @@ export async function recordSpecialVideoBlob(options: {
   };
 
   if (count > 0) {
-    await Promise.all([worker(), worker(), worker()]);
+    await Promise.all([worker(), worker(), worker(), worker()]);
   }
 
   let cursorSec = 0.25;
@@ -596,6 +691,87 @@ export async function recordSpecialVideoBlob(options: {
   }
 
   const totalDur = Math.max(2, (clips[clips.length - 1]?.endSec || 30) + 0.8);
+
+  const getSpecialSyncAt = (elapsed: number) => {
+    let activeIndex = 0;
+    let localProgress = 0;
+    let isTalking = false;
+    let voiceLevel = sampleVoiceLevel(null, 0, false, elapsed);
+
+    for (let i = 0; i < clips.length; i++) {
+      const c = clips[i];
+      if (elapsed >= c.startSec && elapsed <= c.endSec) {
+        activeIndex = c.index;
+        localProgress = Math.min(1, (elapsed - c.startSec) / Math.max(0.05, c.endSec - c.startSec));
+        isTalking = true;
+        voiceLevel = sampleVoiceLevel(c.envelope, localProgress, true, elapsed);
+        break;
+      }
+      if (elapsed > c.endSec) {
+        activeIndex = c.index;
+        localProgress = 1;
+      }
+    }
+    return { activeIndex, localProgress, isTalking, voiceLevel };
+  };
+
+  // Fast hardware WebCodecs 4K/HD MP4 export (< 1 minute)
+  try {
+    const fastRes = await exportVideoWithFastWebCodecs({
+      logicalWidth: width,
+      logicalHeight: height,
+      totalDurationSec: totalDur,
+      clips,
+      musicMood,
+      isPro4K,
+      onProgress: (pct, _sec, label) => options.onProgress(pct, label),
+      playClipSfx: (ctx, clip, dest) => {
+        if (clip.sfx && clip.sfx !== 'none') {
+          playFunnySoundEffect(ctx, clip.sfx, dest, clip.endSec);
+        }
+      },
+      renderLogicalFrame: (ctx, elapsed) => {
+        const sync = getSpecialSyncAt(elapsed);
+        renderSpecialVideoFrame({
+          ctx,
+          width,
+          height,
+          elapsedSec: elapsed,
+          totalDurationSec: totalDur,
+          pkg: options.pkg,
+          productImages: options.productImages,
+          activeIndex: sync.activeIndex,
+          localProgress: sync.localProgress,
+          isTalking: sync.isTalking,
+          voiceLevel: sync.voiceLevel,
+          aspectRatio: options.aspectRatio,
+          isPro: isPro4K,
+        });
+      },
+    });
+    if (fastRes) {
+      void audioCtx.close();
+      return {
+        blob: fastRes.blob,
+        extension: fastRes.extension,
+        durationSec: fastRes.durationSec,
+      };
+    }
+  } catch {
+    // transparent MediaRecorder fallback below
+  }
+
+  const canvasScale = isPro4K ? 2 : 1;
+  const canvas = document.createElement('canvas');
+  canvas.width = width * canvasScale;
+  canvas.height = height * canvasScale;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    void audioCtx.close();
+    throw new Error('ভিডিও ক্যানভাস তৈরি করা যায়নি।');
+  }
+  const stopMusic = startStudioMusicTrack(audioCtx, musicMood, streamDest, 0.08);
+
   const videoStream = canvas.captureStream(30);
   const combinedStream = new MediaStream([
     ...videoStream.getVideoTracks(),
@@ -757,6 +933,7 @@ export async function recordSpecialVideoBlob(options: {
         }
       }
 
+      ctx.setTransform(canvasScale, 0, 0, canvasScale, 0, 0);
       renderSpecialVideoFrame({
         ctx,
         width,
@@ -770,6 +947,7 @@ export async function recordSpecialVideoBlob(options: {
         isTalking,
         voiceLevel,
         aspectRatio: options.aspectRatio,
+        isPro: isPro4K,
       });
 
       options.onProgress(

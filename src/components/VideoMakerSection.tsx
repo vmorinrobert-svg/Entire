@@ -1,6 +1,9 @@
 import {
   AudioLines,
+  CalendarClock,
   CheckCircle2,
+  Clapperboard,
+  Crown,
   Download,
   ExternalLink,
   Film,
@@ -15,6 +18,7 @@ import {
   Send,
   Sparkles,
   Square,
+  Trash2,
   Upload,
   Volume2,
   X,
@@ -22,6 +26,9 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AnalyzedSentence,
+  ScheduledPostItem,
+  StudioMusicMood,
+  VoiceCharacterRole,
   VoiceGender,
   VoiceReferenceProfile,
 } from '../types/voice';
@@ -30,6 +37,7 @@ import {
   connectFacebookPageByToken,
   FB_ACCESS_TOKEN,
   publishVideoToFacebookPage,
+  uploadVideoInChunksIfLarge,
   type ConnectedFacebookPage,
 } from '../utils/facebookPublisher';
 import {
@@ -54,9 +62,11 @@ import {
   type VideoAspectRatio,
 } from '../utils/videoMakerEngine';
 import { CartoonSceneThumb } from './CartoonSceneThumb';
+import { LanguageRegionPicker } from './LanguageRegionPicker';
 
 const STORAGE_FB_TOKEN = 'bangla_voice_maker_fb_access_token';
 const STORAGE_FB_CONNECTED = 'bangla_voice_maker_fb_connected_page';
+const STORAGE_TT_TOKEN = 'entire_creator_tiktok_token';
 
 const TOPIC_EXAMPLES = [
   'Gorib cheler borolok howar golpo',
@@ -64,22 +74,66 @@ const TOPIC_EXAMPLES = [
   'Sylheter choto dokandar theke kotipoti',
 ];
 
+function getDefaultScheduleDateTime(): string {
+  const now = new Date();
+  const target = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 20, 0, 0);
+  if (target.getTime() <= now.getTime() + 60_000) {
+    target.setDate(target.getDate() + 1);
+  }
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${target.getFullYear()}-${pad(target.getMonth() + 1)}-${pad(target.getDate())}T${pad(target.getHours())}:${pad(target.getMinutes())}`;
+}
+
+export interface ExternalInjectedStoryPackage {
+  id: number;
+  title: string;
+  description: string;
+  hashtags: string;
+  segments: StorySegment[];
+}
+
 interface VideoMakerSectionProps {
   voiceText: string;
   analyzedSentences: AnalyzedSentence[];
   gender: VoiceGender;
+  voiceRole: VoiceCharacterRole;
+  onChangeVoiceRole: (role: VoiceCharacterRole) => void;
+  musicMood: StudioMusicMood;
+  onChangeMusicMood: (mood: StudioMusicMood) => void;
+  languageRegion: string;
+  onChangeLanguageRegion: (regionId: string) => void;
+  isPro4K: boolean;
+  onUnlockPro4K: () => void;
+  externalStoryPackage?: ExternalInjectedStoryPackage | null;
+  onTrackAnalytics?: (payload: {
+    event: 'video_created' | 'video_downloaded';
+    title?: string;
+    category?: string;
+  }) => void;
   googleApiKey: string;
   voiceProfile?: VoiceReferenceProfile | null;
   onChangeVoiceProfile: (profile: VoiceReferenceProfile | null) => void;
+  compactTopSpacing?: boolean;
 }
 
 export function VideoMakerSection({
   voiceText,
   analyzedSentences,
   gender,
+  voiceRole,
+  onChangeVoiceRole,
+  musicMood,
+  onChangeMusicMood,
+  languageRegion,
+  onChangeLanguageRegion,
+  isPro4K,
+  onUnlockPro4K,
+  externalStoryPackage = null,
+  onTrackAnalytics,
   googleApiKey,
   voiceProfile = null,
   onChangeVoiceProfile,
+  compactTopSpacing = false,
 }: VideoMakerSectionProps) {
   const [topic, setTopic] = useState<string>('Gorib cheler borolok howar golpo');
   const [aspectRatio, setAspectRatio] = useState<VideoAspectRatio>('9:16');
@@ -151,6 +205,28 @@ export function VideoMakerSection({
   } | null>(null);
   const [videoNotice, setVideoNotice] = useState<string | null>(null);
 
+  // 9. AI Director state
+  const [aiDirector, setAiDirector] = useState<boolean>(true);
+  const [directorMood, setDirectorMood] = useState<string>('কান্নার ও আবেগঘন দৃশ্য, চোখে পানি ও নাটকীয় ক্যামেরা');
+
+  // 2. Schedule Posting state
+  const [publishMode, setPublishMode] = useState<'now' | 'schedule'>('now');
+  const [scheduleDateTime, setScheduleDateTime] = useState<string>(() =>
+    getDefaultScheduleDateTime()
+  );
+  const [scheduleFb, setScheduleFb] = useState<boolean>(true);
+  const [scheduleTt, setScheduleTt] = useState<boolean>(true);
+  const [tiktokToken, setTiktokToken] = useState<string>(() => {
+    try {
+      return localStorage.getItem(STORAGE_TT_TOKEN) || '';
+    } catch {
+      return '';
+    }
+  });
+  const [scheduledQueue, setScheduledQueue] = useState<ScheduledPostItem[]>([]);
+  const [isScheduling, setIsScheduling] = useState<boolean>(false);
+  const [scheduleNotice, setScheduleNotice] = useState<string | null>(null);
+
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const previewCardRef = useRef<HTMLDivElement | null>(null);
   const previewRafRef = useRef<number>(0);
@@ -167,6 +243,7 @@ export function VideoMakerSection({
   const micStreamRef = useRef<MediaStream | null>(null);
   const previewSessionRef = useRef<number>(0);
   const storyGenReqRef = useRef<number>(0);
+  const lastInjectedIdRef = useRef<number>(0);
 
   // Active narration sentences: generated story segments (with per-beat emotion) or upper Voice Maker sentences
   const activeVideoSentences = useMemo(() => {
@@ -188,7 +265,46 @@ export function VideoMakerSection({
   // Invalidate cached video blob if inputs change
   useEffect(() => {
     setRecordedVideo(null);
-  }, [storySegments, voiceText, aspectRatio, durationSec, scenes, title, gender, voiceProfile]);
+  }, [
+    storySegments,
+    voiceText,
+    aspectRatio,
+    durationSec,
+    scenes,
+    title,
+    gender,
+    voiceRole,
+    languageRegion,
+    musicMood,
+    aiDirector,
+    isPro4K,
+    voiceProfile,
+  ]);
+
+  // Load scheduled posts queue
+  const refreshScheduleQueue = useCallback(async () => {
+    try {
+      const res = await fetch('/api/schedule');
+      const json = (await res.json()) as { items?: ScheduledPostItem[] };
+      if (res.ok && Array.isArray(json.items)) {
+        setScheduledQueue(json.items);
+      }
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshScheduleQueue();
+  }, [refreshScheduleQueue]);
+
+  useEffect(() => {
+    try {
+      if (tiktokToken.trim()) localStorage.setItem(STORAGE_TT_TOKEN, tiktokToken.trim());
+    } catch {
+      // ignore
+    }
+  }, [tiktokToken]);
 
   // Persist FB Token and auto-connected Page in localStorage
   useEffect(() => {
@@ -279,6 +395,8 @@ export function VideoMakerSection({
         isTalking: false,
         syncedActiveIndex: syncedIndexRef.current,
         syncedLocalProgress: syncedProgressRef.current,
+        isPro: isPro4K,
+        aiDirector,
       });
     });
   }, [
@@ -291,6 +409,8 @@ export function VideoMakerSection({
     activeVideoSentences,
     storySegments,
     title,
+    isPro4K,
+    aiDirector,
   ]);
 
   const unlockMusicAudioContext = useCallback((): AudioContext | null => {
@@ -391,7 +511,7 @@ export function VideoMakerSection({
             if (myPreviewSession !== previewSessionRef.current) return;
           }
           if (audioCtx.state === 'running') {
-            stopMusicRef.current = startAmbientMusic(audioCtx, undefined, 0.085);
+            stopMusicRef.current = startAmbientMusic(audioCtx, undefined, 0.085, musicMood);
           }
         }
       } catch {
@@ -434,7 +554,9 @@ export function VideoMakerSection({
             setVideoNotice(msg);
           },
         },
-        voiceProfile
+        voiceProfile,
+        voiceRole,
+        languageRegion
       );
 
       const startPerf = performance.now() - startOffset * 1000;
@@ -468,6 +590,8 @@ export function VideoMakerSection({
           ),
           syncedActiveIndex: syncedIndexRef.current,
           syncedLocalProgress: syncedProgressRef.current,
+          isPro: isPro4K,
+          aiDirector,
         });
 
         previewRafRef.current = window.requestAnimationFrame(renderLoop);
@@ -486,10 +610,38 @@ export function VideoMakerSection({
       previewCurrentSec,
       durationSec,
       gender,
+      voiceRole,
+      languageRegion,
+      musicMood,
+      isPro4K,
+      aiDirector,
       googleApiKey,
       voiceProfile,
     ]
   );
+
+  // Inject Voice-to-Video or Client Order story directly when passed from parent
+  useEffect(() => {
+    if (!externalStoryPackage || externalStoryPackage.id === lastInjectedIdRef.current) {
+      return;
+    }
+    lastInjectedIdRef.current = externalStoryPackage.id;
+    setStorySegments(externalStoryPackage.segments);
+    setTitle(externalStoryPackage.title);
+    setDescription(externalStoryPackage.description);
+    setHashtags(externalStoryPackage.hashtags);
+    setTopic(externalStoryPackage.title);
+    setMetadataLockedByUser(true);
+    if (externalStoryPackage.segments.length > 0) {
+      const converted = storySegmentsToAnalyzedSentences(externalStoryPackage.segments);
+      void startLivePreview(
+        true,
+        converted,
+        externalStoryPackage.segments,
+        externalStoryPackage.title
+      );
+    }
+  }, [externalStoryPackage, startLivePreview]);
 
   const handleAnalyzeRawBlob = async (blob: Blob, sourceLabel: string) => {
     setVoiceMatchError(null);
@@ -609,7 +761,11 @@ export function VideoMakerSection({
     setPostResult(null);
 
     try {
-      const storyPkg = await fetchGeneratedBanglaStory(cleanTopic, durationSec);
+      const storyPkg = await fetchGeneratedBanglaStory(cleanTopic, durationSec, {
+        languageRegion,
+        aiDirector,
+        directorMood,
+      });
       if (reqId !== storyGenReqRef.current) return;
       const sentencesFromStory = storySegmentsToAnalyzedSentences(storyPkg.segments);
 
@@ -620,6 +776,11 @@ export function VideoMakerSection({
       setMetadataLockedByUser(false);
       setVideoNotice(null);
       setIsGeneratingStory(false);
+      onTrackAnalytics?.({
+        event: 'video_created',
+        title: storyPkg.title,
+        category: languageRegion,
+      });
 
       if (autoPublishAfterBuild) {
         let targetPage = connectedPage;
@@ -708,11 +869,13 @@ export function VideoMakerSection({
       sentences?: AnalyzedSentence[];
       segments?: StorySegment[];
       title?: string;
+      forcePro4K?: boolean;
     }): Promise<{
       blob: Blob;
       extension: string;
       durationSec: number;
     }> => {
+      const usePro = overrides?.forcePro4K ?? isPro4K;
       if (!overrides && recordedVideo) return recordedVideo;
 
       const targetSentences = overrides?.sentences ?? activeVideoSentences;
@@ -729,7 +892,9 @@ export function VideoMakerSection({
       setRecordSeconds(0);
       setRecordStageLabel('ভয়েস অডিও তৈরি হচ্ছে...');
       setVideoNotice(
-        `সিনেম্যাটিক 2D কার্টুন, কারাওকে বাংলা সাবটাইটেল ও ব্যাকগ্রাউন্ড মিউজিকসহ প্রো ভিডিও তৈরি হচ্ছে...`
+        usePro
+          ? '💎 4K UHD Watermark-ছাড়া প্রো ভিডিও রেন্ডার হচ্ছে (<১ মিনিট)...'
+          : 'সিনেম্যাটিক 2D কার্টুন, বাংলা সাবটাইটেল ও মিউজিকসহ ভিডিও তৈরি হচ্ছে (<১ মিনিট)...'
       );
 
       const controller = new AbortController();
@@ -744,6 +909,11 @@ export function VideoMakerSection({
           storySegments: targetSegments,
           title: targetTitle,
           gender,
+          voiceRole,
+          languageRegion,
+          musicMood,
+          aiDirector,
+          isPro4K: usePro,
           apiKey: googleApiKey,
           voiceProfile,
           signal: controller.signal,
@@ -777,28 +947,49 @@ export function VideoMakerSection({
       storySegments,
       title,
       gender,
+      voiceRole,
+      languageRegion,
+      musicMood,
+      aiDirector,
+      isPro4K,
       googleApiKey,
       voiceProfile,
     ]
   );
 
-  const handleDownloadVideo = async () => {
+  const handleDownloadVideo = async (forcePro = false) => {
     if (!activeVideoSentences.length) {
       setVideoNotice('আগে [ VIDEO BANANO ] বাটনে চাপ দিয়ে গল্প ও ভিডিও তৈরি করুন।');
       return;
     }
 
+    if (forcePro && !isPro4K) {
+      onUnlockPro4K();
+    }
+    const exportPro = forcePro || isPro4K;
+
     try {
-      const { blob, extension } = await ensureVideoBlob();
+      const { blob, extension } = await ensureVideoBlob(
+        exportPro !== isPro4K ? { forcePro4K: exportPro } : undefined
+      );
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement('a');
       anchor.href = url;
-      anchor.download = `entirebazar-bangla-golpo-${aspectRatio === '9:16' ? 'reels' : 'youtube'}.${extension}`;
+      anchor.download = `entire-creator-${exportPro ? '4K-pro' : 'hd'}-${aspectRatio === '9:16' ? 'reels' : 'youtube'}.${extension}`;
       document.body.appendChild(anchor);
       anchor.click();
       document.body.removeChild(anchor);
       setTimeout(() => URL.revokeObjectURL(url), 60000);
-      setVideoNotice('ভিডিও ফাইল সফলভাবে ডাউনলোড হয়েছে!');
+      onTrackAnalytics?.({
+        event: 'video_downloaded',
+        title,
+        category: exportPro ? '4K Pro' : 'HD Free',
+      });
+      setVideoNotice(
+        exportPro
+          ? '💎 4K Watermark-ছাড়া Pro ভিডিও সফলভাবে ডাউনলোড হয়েছে!'
+          : 'ভিডিও ফাইল সফলভাবে ডাউনলোড হয়েছে!'
+      );
     } catch (err) {
       setVideoNotice(err instanceof Error ? err.message : 'ভিডিও ডাউনলোড করা যায়নি।');
     }
@@ -873,6 +1064,81 @@ export function VideoMakerSection({
     }
   };
 
+  const handleSchedulePost = async () => {
+    if (!activeVideoSentences.length) {
+      setScheduleNotice('আগে [ VIDEO BANANO ] বাটনে চাপ দিয়ে গল্প ও ভিডিও তৈরি করুন।');
+      return;
+    }
+    if (!scheduleFb && !scheduleTt) {
+      setScheduleNotice('Facebook অথবা TikTok কমপক্ষে ১টি সিলেক্ট করুন।');
+      return;
+    }
+    const publishDate = new Date(scheduleDateTime);
+    if (Number.isNaN(publishDate.getTime())) {
+      setScheduleNotice('সঠিক তারিখ ও সময় নির্বাচন করুন।');
+      return;
+    }
+
+    setScheduleNotice(null);
+    setIsScheduling(true);
+    try {
+      const { blob, extension } = await ensureVideoBlob();
+      const uploadId = await uploadVideoInChunksIfLarge(blob);
+      let videoBase64: string | undefined;
+      if (!uploadId) {
+        const bytes = new Uint8Array(await blob.arrayBuffer());
+        let bin = '';
+        for (let i = 0; i < bytes.length; i += 0x8000) {
+          bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+        }
+        videoBase64 = btoa(bin);
+      }
+
+      const res = await fetch('/api/schedule', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          uploadId: uploadId || undefined,
+          videoBase64,
+          extension,
+          title,
+          description,
+          hashtags,
+          aspectRatio,
+          publishAtIso: publishDate.toISOString(),
+          platforms: { facebook: scheduleFb, youtube: false, tiktok: scheduleTt },
+          tokens: {
+            facebookToken: connectedPage?.pageAccessToken || fbAccessToken,
+            tiktokToken,
+          },
+        }),
+      });
+      const json = (await res.json()) as { item?: ScheduledPostItem; error?: string };
+      if (!res.ok || !json.item) {
+        throw new Error(json.error || 'শিডিউল করা যায়নি।');
+      }
+      setScheduledQueue((prev) => [json.item!, ...prev]);
+      setScheduleNotice(
+        `✅ শিডিউল সেট হয়েছে! ${publishDate.toLocaleString('bn-BD')} সময়ে অটো পোস্ট হয়ে যাবে।`
+      );
+    } catch (err) {
+      setScheduleNotice(err instanceof Error ? err.message : 'শিডিউল ব্যর্থ হয়েছে।');
+    } finally {
+      setIsScheduling(false);
+    }
+  };
+
+  const handleDeleteSchedule = async (id: string) => {
+    try {
+      const res = await fetch(`/api/schedule/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      if (res.ok) {
+        setScheduledQueue((prev) => prev.filter((item) => item.id !== id));
+      }
+    } catch {
+      // ignore
+    }
+  };
+
   const formatClock = (sec: number) => {
     const mins = Math.floor(sec / 60);
     const rem = Math.floor(sec % 60);
@@ -882,24 +1148,24 @@ export function VideoMakerSection({
   return (
     <section
       id="step-2-video"
-      className="studio-card mt-10 p-5 sm:p-7"
+      className={`studio-card p-5 sm:p-7 ${compactTopSpacing ? 'mt-0' : 'mt-10'}`}
     >
       {/* Card Header */}
-      <div className="flex flex-col justify-between gap-4 border-b border-white/[0.08] pb-5 md:flex-row md:items-center">
+      <div className="flex flex-col justify-between gap-4 border-b border-slate-200/80 pb-5 md:flex-row md:items-center">
         <div>
-          <p className="font-mono-num text-xs font-semibold text-emerald-400">
+          <p className="font-mono-num text-xs font-bold text-emerald-700">
             ০২ · গল্প ও ভিডিও প্রোডাকশন
           </p>
-          <h2 className="font-display mt-1 text-xl font-bold tracking-tight text-slate-50 sm:text-2xl">
+          <h2 className="font-display mt-1 text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
             🎬 STEP 2 - Ei Voice Diye Video Baniye Facebook e Post Koro
           </h2>
-          <p className="mt-1 text-sm text-slate-400">
+          <p className="mt-1 text-sm text-slate-600">
             শুধু টপিক দিন — ২ থেকে ৩ মিনিটের পূর্ণাঙ্গ বাংলা গল্প (Hook, Twist, শিক্ষা), ৮-১০টি ছবি ও ক্যাপশন অটো তৈরি হবে।
           </p>
         </div>
 
-        <div className="flex items-center gap-2 text-xs text-slate-400">
-          <Music className="h-4 w-4 text-emerald-400" aria-hidden="true" />
+        <div className="flex items-center gap-2 text-xs font-medium text-slate-500">
+          <Music className="h-4 w-4 text-emerald-600" aria-hidden="true" />
           <span>2-3 Min Story · 10 Scenes · Auto Subtitle &amp; Music</span>
         </div>
       </div>
@@ -908,16 +1174,106 @@ export function VideoMakerSection({
       <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-[1.3fr_1fr]">
         {/* Left: Topic Input, Duration/Ratio, 10 Scene Images, Video Preview & Story Beats */}
         <div className="space-y-5">
+          {/* Biggest Option (#14): All Languages & BD Dialects */}
+          <LanguageRegionPicker
+            value={languageRegion}
+            onChange={onChangeLanguageRegion}
+          />
+
+          {/* Voice Studio (#4) + AI Director (#9) Compact Bar */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="studio-subpanel p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-extrabold text-slate-900">🎙️ ভয়েস বেছে নাও</span>
+                <span className="text-[11px] text-slate-500">ছেলে · মেয়ে · বাচ্চা · বুড়া</span>
+              </div>
+              <div className="grid grid-cols-4 gap-1.5">
+                {([
+                  { id: 'male' as const, label: 'ছেলে' },
+                  { id: 'female' as const, label: 'মেয়ে' },
+                  { id: 'child' as const, label: 'বাচ্চা' },
+                  { id: 'elder' as const, label: 'বুড়া' },
+                ]).map((r) => (
+                  <button
+                    key={r.id}
+                    type="button"
+                    onClick={() => onChangeVoiceRole(r.id)}
+                    className={`min-h-[34px] rounded-lg border px-2 text-xs font-bold transition-colors ${
+                      voiceRole === r.id
+                        ? 'border-emerald-600 bg-emerald-600 text-white'
+                        : 'border-slate-200 bg-white text-slate-700 hover:border-emerald-300'
+                    }`}
+                  >
+                    {r.label}
+                  </button>
+                ))}
+              </div>
+              <div className="flex flex-wrap gap-1 pt-1">
+                {([
+                  { id: 'ambient' as const, label: '✨ স্বাভাবিক' },
+                  { id: 'cry' as const, label: '😢 কান্নার' },
+                  { id: 'horror' as const, label: '👻 ভয়ের' },
+                  { id: 'funny' as const, label: '😂 মজার' },
+                  { id: 'none' as const, label: '🔇 বন্ধ' },
+                ]).map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => onChangeMusicMood(m.id)}
+                    className={`rounded-md border px-2 py-1 text-[11px] font-semibold ${
+                      musicMood === m.id
+                        ? 'border-emerald-600 bg-emerald-50 text-emerald-800'
+                        : 'border-slate-200 bg-white text-slate-600'
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="studio-subpanel p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-extrabold text-slate-900">
+                  <Clapperboard className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+                  <span>🎬 AI ডিরেক্টরকে ছেড়ে দাও</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setAiDirector((v) => !v)}
+                  className={`rounded-lg px-2.5 py-1 text-[11px] font-bold ${
+                    aiDirector
+                      ? 'bg-emerald-600 text-white'
+                      : 'border border-slate-200 bg-white text-slate-600'
+                  }`}
+                >
+                  {aiDirector ? 'চালু (Auto Camera & Tears)' : 'বন্ধ'}
+                </button>
+              </div>
+              <input
+                type="text"
+                value={directorMood}
+                onChange={(e) => setDirectorMood(e.target.value)}
+                disabled={!aiDirector}
+                placeholder="যেমন: কান্নার ভিডিও চাই / ভয়ের দৃশ্য চাই"
+                className="studio-input min-h-[38px] bg-white px-3 text-xs"
+              />
+              <p className="text-[11px] text-slate-500">
+                ক্যামেরা জুম, চোখে পানি, মিউজিক ও বৃষ্টির ইফেক্ট AI নিজে সাজাবে।
+              </p>
+            </div>
+          </div>
+
           {/* Topic Input Box */}
           <div className="studio-subpanel p-4">
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <label
                 htmlFor="story-topic-input"
-                className="text-sm font-semibold text-emerald-400"
+                className="text-sm font-bold text-emerald-700"
               >
                 গল্পের টপিক লিখুন (২-৩ মিনিটের গল্প অটো তৈরি হবে)
               </label>
-              <span className="text-xs text-slate-400">
+              <span className="text-xs text-slate-500">
                 Hook → Twist → শিক্ষা
               </span>
             </div>
@@ -940,8 +1296,8 @@ export function VideoMakerSection({
                   onClick={() => setTopic(example)}
                   className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors duration-150 ${
                     topic === example
-                      ? 'border-emerald-500/60 bg-emerald-500/[0.14] text-emerald-200'
-                      : 'border-white/[0.09] bg-[#131822] text-slate-400 hover:border-white/[0.22] hover:text-slate-100'
+                      ? 'border-emerald-400 bg-emerald-50 text-emerald-800'
+                      : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-950'
                   }`}
                 >
                   {example}
@@ -955,7 +1311,7 @@ export function VideoMakerSection({
             <div
               role="group"
               aria-label="ভিডিও সাইজ নির্বাচন"
-              className="grid grid-cols-2 gap-1.5 rounded-xl border border-white/[0.07] bg-[#090B0F] p-1.5"
+              className="grid grid-cols-2 gap-1.5 rounded-xl border border-slate-200 bg-[#F8FAFC] p-1.5"
             >
               <button
                 type="button"
@@ -964,7 +1320,7 @@ export function VideoMakerSection({
                 className={`min-h-[42px] rounded-lg px-4 py-2 text-sm font-semibold transition-all duration-150 ${
                   aspectRatio === '9:16'
                     ? 'btn-studio-primary rounded-lg'
-                    : 'whitespace-nowrap text-slate-300 hover:bg-white/[0.05] hover:text-white'
+                    : 'whitespace-nowrap text-slate-600 hover:bg-white hover:text-slate-950'
                 }`}
               >
                 Reels 9:16
@@ -976,7 +1332,7 @@ export function VideoMakerSection({
                 className={`min-h-[42px] rounded-lg px-4 py-2 text-sm font-semibold transition-all duration-150 ${
                   aspectRatio === '16:9'
                     ? 'btn-studio-primary rounded-lg'
-                    : 'whitespace-nowrap text-slate-300 hover:bg-white/[0.05] hover:text-white'
+                    : 'whitespace-nowrap text-slate-600 hover:bg-white hover:text-slate-950'
                 }`}
               >
                 YouTube 16:9
@@ -995,8 +1351,8 @@ export function VideoMakerSection({
                   onClick={() => setDurationSec(opt.sec)}
                   className={`font-mono-num min-h-[42px] rounded-xl border px-3.5 text-xs font-semibold transition-all duration-150 ${
                     durationSec === opt.sec
-                      ? 'border-emerald-500/75 bg-emerald-500/[0.15] text-emerald-200 shadow-[inset_0_1px_0_rgba(16,185,129,0.2)]'
-                      : 'border-white/[0.09] bg-[#0B0E14] text-slate-400 hover:border-white/[0.2] hover:text-slate-100'
+                      ? 'border-emerald-500 bg-emerald-50 text-emerald-800 shadow-xs'
+                      : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-950'
                   }`}
                 >
                   {opt.label}
@@ -1007,25 +1363,25 @@ export function VideoMakerSection({
 
           {/* 10 Scene Images Grid */}
           <div>
-            <div className="mb-2 flex items-center justify-between text-xs text-slate-400">
+            <div className="mb-2 flex items-center justify-between text-xs text-slate-600">
               <span>নড়াচড়া করা 2D কার্টুন দৃশ্য (ক্লিক করে চাইলে নিজের ছবিও দিতে পারবেন)</span>
-              <span className="font-mono-num">{scenes.length} 2D Scenes</span>
+              <span className="font-mono-num font-semibold text-slate-700">{scenes.length} 2D Scenes</span>
             </div>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
               {scenes.map((scene, idx) => (
                 <label
                   key={scene.id}
-                  className="group relative block cursor-pointer overflow-hidden rounded-xl border border-white/[0.09] bg-[#0B0E14] transition-colors hover:border-emerald-500/45"
+                  className="group relative block cursor-pointer overflow-hidden rounded-xl border border-slate-200 bg-[#F8FAFC] transition-colors hover:border-emerald-400"
                 >
                   <CartoonSceneThumb
                     sceneIndex={scene.sceneIndex}
                     customSrc={scene.customSrc}
                     label={scene.label}
                   />
-                  <div className="flex items-center justify-between gap-1 px-2 py-1.5 text-[11px] text-slate-300">
+                  <div className="flex items-center justify-between gap-1 px-2 py-1.5 text-[11px] font-medium text-slate-700">
                     <span className="truncate">{scene.label}</span>
                     <ImagePlus
-                      className="h-3 w-3 shrink-0 text-emerald-400"
+                      className="h-3 w-3 shrink-0 text-emerald-600"
                       aria-hidden="true"
                     />
                   </div>
@@ -1043,19 +1399,19 @@ export function VideoMakerSection({
           </div>
 
           {/* Auto-Publish Toggle */}
-          <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-white/[0.09] bg-[#0B0E14] px-4 py-3 text-xs transition-colors hover:border-white/[0.18] sm:text-sm">
+          <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-slate-200 bg-[#F8FAFC] px-4 py-3 text-xs transition-colors hover:border-slate-300 sm:text-sm">
             <div className="flex items-center gap-2.5">
               <input
                 type="checkbox"
                 checked={autoPublishAfterBuild}
                 onChange={(e) => setAutoPublishAfterBuild(e.target.checked)}
-                className="h-4 w-4 accent-emerald-500"
+                className="h-4 w-4 accent-emerald-600"
               />
-              <span className="font-medium text-slate-200">
+              <span className="font-semibold text-slate-800">
                 ভিডিও বানানোর পর অটো Facebook Page-এ আপলোড করুন
               </span>
             </div>
-            <span className="shrink-0 font-semibold text-emerald-400">
+            <span className="shrink-0 font-semibold text-emerald-700">
               {connectedPage ? `✅ ${connectedPage.pageName}` : 'Token নিচে দিন'}
             </span>
           </label>
@@ -1084,30 +1440,30 @@ export function VideoMakerSection({
             )}
           </button>
 
-          {/* Optional Custom Voice Matcher (only opened if user wants to replace the site's auto voice) */}
+          {/* Optional Custom Voice Matcher */}
           <div className="studio-subpanel">
             <button
               type="button"
               onClick={() => setShowOptionalVoiceMatcher((prev) => !prev)}
-              className="flex w-full items-center justify-between gap-2 px-4 py-3 text-left text-xs font-medium text-slate-300 transition-colors hover:text-emerald-300 sm:text-sm"
+              className="flex w-full items-center justify-between gap-2 px-4 py-3 text-left text-xs font-medium text-slate-700 transition-colors hover:text-emerald-700 sm:text-sm"
             >
               <span className="flex items-center gap-2">
-                <AudioLines className="h-4 w-4 text-emerald-400" aria-hidden="true" />
+                <AudioLines className="h-4 w-4 text-emerald-600" aria-hidden="true" />
                 <span>
                   {voiceProfile
                     ? `✅ কাস্টম ভয়েজ চালু: ${voiceProfile.sourceLabel}`
                     : 'অটো ভয়েজ পছন্দ না হলে অপশনাল নিজের র ভয়েজ দিন'}
                 </span>
               </span>
-              <span className="shrink-0 text-xs font-semibold text-slate-400">
+              <span className="shrink-0 text-xs font-semibold text-slate-500">
                 {showOptionalVoiceMatcher || voiceProfile ? 'বন্ধ করুন' : 'খুলুন'}
               </span>
             </button>
 
             {(showOptionalVoiceMatcher || voiceProfile) && (
-              <div className="border-t border-white/[0.06] px-4 pb-4 pt-3">
+              <div className="border-t border-slate-200/80 px-4 pb-4 pt-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-xs leading-relaxed text-slate-400">
+                  <p className="text-xs leading-relaxed text-slate-600">
                     ডিফল্টভাবে সাইট নিজেই সুন্দর ভয়েস বানায়। চাইলে কারো ১০-২০ সেকেন্ডের র ভয়েজ দিলে সেই স্টাইলের কাছাকাছি কণ্ঠে ভিডিওর ভয়েজ লাগিয়ে দেবে।
                   </p>
                   {voiceProfile && (
@@ -1123,7 +1479,7 @@ export function VideoMakerSection({
                 </div>
 
                 <div className="mt-3 flex flex-wrap items-center gap-2.5">
-                  <label className="btn-studio-secondary min-h-[42px] cursor-pointer border-emerald-500/35 bg-emerald-500/[0.11] px-3.5 text-xs text-emerald-200 hover:border-emerald-400/55">
+                  <label className="btn-studio-secondary min-h-[42px] cursor-pointer border-emerald-300 bg-emerald-50 px-3.5 text-xs text-emerald-800 hover:border-emerald-400 hover:bg-emerald-100/70">
                     <Upload className="h-4 w-4" aria-hidden="true" />
                     <span>র ভয়েজ ফাইল দিন (MP3/WAV)</span>
                     <input
@@ -1154,7 +1510,7 @@ export function VideoMakerSection({
                   </button>
 
                   {isAnalyzingVoice && (
-                    <span className="inline-flex items-center gap-1.5 text-xs text-emerald-300">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700">
                       <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
                       <span>কণ্ঠের স্টাইল বিশ্লেষণ হচ্ছে...</span>
                     </span>
@@ -1162,9 +1518,9 @@ export function VideoMakerSection({
                 </div>
 
                 {voiceProfile && (
-                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2.5 text-xs text-emerald-100">
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-900">
                     <div>
-                      <span className="font-bold text-emerald-300">
+                      <span className="font-bold text-emerald-800">
                         ✅ ম্যাচ করা হয়েছে ({voiceProfile.sourceLabel}):
                       </span>{' '}
                       <span>{voiceProfile.summaryBn}</span>
@@ -1181,7 +1537,7 @@ export function VideoMakerSection({
                 )}
 
                 {voiceMatchError && (
-                  <p className="mt-2.5 text-xs text-rose-300">{voiceMatchError}</p>
+                  <p className="mt-2.5 text-xs font-medium text-rose-700">{voiceMatchError}</p>
                 )}
               </div>
             )}
@@ -1192,16 +1548,16 @@ export function VideoMakerSection({
             ref={previewCardRef}
             className={
               hasBuiltPreview
-                ? 'studio-subpanel border-white/[0.12] p-4'
+                ? 'studio-subpanel border-slate-200 p-4'
                 : 'hidden'
             }
           >
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-              <span className="text-sm font-semibold text-slate-100">
+              <span className="text-sm font-bold text-slate-900">
                 ভিডিও প্রিভিউ ({aspectRatio} · {formatClock(durationSec)})
               </span>
               <div className="flex items-center gap-2">
-                <span className="font-mono-num text-xs text-emerald-400">
+                <span className="font-mono-num text-xs font-semibold text-emerald-700">
                   {formatClock(previewCurrentSec)} / {formatClock(durationSec)}
                 </span>
                 <button
@@ -1244,7 +1600,7 @@ export function VideoMakerSection({
               </div>
             </div>
 
-            <div className="flex justify-center overflow-hidden rounded-xl bg-black">
+            <div className="flex justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-950">
               <canvas
                 ref={canvasRef}
                 className={
@@ -1256,14 +1612,14 @@ export function VideoMakerSection({
             </div>
           </div>
 
-          {/* Generated Story Breakdown (Hook -> Twist -> Sikkha with Emotion Badges) */}
+          {/* Generated Story Breakdown */}
           {storySegments.length > 0 && (
             <div className="studio-subpanel p-4">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-sm font-semibold text-slate-100">
+                <h3 className="text-sm font-bold text-slate-900">
                   তৈরি হওয়া গল্পের ধাপ ({storySegments.length}টি অংশ · ক্লিক করে ভয়েস শুনুন)
                 </h3>
-                <span className="text-xs text-slate-400">
+                <span className="text-xs text-slate-500">
                   গল্পের সাথে ইমোশন অটো বদলাবে
                 </span>
               </div>
@@ -1298,18 +1654,20 @@ export function VideoMakerSection({
                               onFinish: () => {},
                               onError: () => {},
                             },
-                            voiceProfile
+                            voiceProfile,
+                            voiceRole,
+                            languageRegion
                           );
                         }
                       }}
                       className={`block w-full rounded-xl border p-3 text-left transition-colors ${
                         isCurrentSeg
-                          ? 'border-emerald-500/60 bg-emerald-500/10'
-                          : 'border-white/[0.08] bg-[#11151D] hover:border-emerald-500/40'
+                          ? 'border-emerald-500 bg-emerald-50'
+                          : 'border-slate-200 bg-white hover:border-emerald-400'
                       }`}
                     >
                       <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-xs">
-                        <span className="font-semibold text-emerald-300">
+                        <span className="font-bold text-emerald-700">
                           {idx + 1}. {PHASE_LABELS[seg.phase]}
                         </span>
                         <span className={`flex items-center gap-1.5 font-semibold ${em.accentClass}`}>
@@ -1317,7 +1675,7 @@ export function VideoMakerSection({
                           <Volume2 className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
                         </span>
                       </div>
-                      <p className="text-sm leading-relaxed text-slate-200">{seg.text}</p>
+                      <p className="text-sm leading-relaxed text-slate-800">{seg.text}</p>
                     </button>
                   );
                 })}
@@ -1331,8 +1689,8 @@ export function VideoMakerSection({
           <div className="studio-subpanel p-4 sm:p-5">
             <div className="mb-3 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <Sparkles className="h-4 w-4 text-emerald-400" aria-hidden="true" />
-                <h3 className="text-base font-semibold text-slate-100">
+                <Sparkles className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+                <h3 className="text-base font-bold text-slate-900">
                   অটো Title, Caption ও Hashtags
                 </h3>
               </div>
@@ -1351,7 +1709,7 @@ export function VideoMakerSection({
               <div>
                 <label
                   htmlFor="video-title"
-                  className="mb-1 block text-xs font-medium text-slate-400"
+                  className="mb-1 block text-xs font-medium text-slate-600"
                 >
                   Viral Title (অটো শিরোনাম)
                 </label>
@@ -1370,7 +1728,7 @@ export function VideoMakerSection({
               <div>
                 <label
                   htmlFor="video-desc"
-                  className="mb-1 block text-xs font-medium text-slate-400"
+                  className="mb-1 block text-xs font-medium text-slate-600"
                 >
                   Bangla Caption (২-৩ লাইন, কমেন্ট বাড়ানোর জন্য)
                 </label>
@@ -1389,7 +1747,7 @@ export function VideoMakerSection({
               <div>
                 <label
                   htmlFor="video-tags"
-                  className="mb-1 block text-xs font-medium text-slate-400"
+                  className="mb-1 block text-xs font-medium text-slate-600"
                 >
                   Auto Viral Hashtags (৮-১০টি)
                 </label>
@@ -1401,7 +1759,7 @@ export function VideoMakerSection({
                     setMetadataLockedByUser(true);
                     setHashtags(e.target.value);
                   }}
-                  className="studio-input resize-y px-3.5 py-2 text-sm text-emerald-300"
+                  className="studio-input resize-y px-3.5 py-2 text-sm font-medium text-emerald-700"
                 />
               </div>
             </div>
@@ -1409,69 +1767,231 @@ export function VideoMakerSection({
 
           {/* Recording Progress Bar */}
           {isRecording && (
-            <div className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-4">
-              <div className="mb-2 flex items-center justify-between text-xs font-semibold text-emerald-200">
+            <div className="rounded-xl border border-emerald-300 bg-emerald-50 p-4">
+              <div className="mb-2 flex items-center justify-between text-xs font-semibold text-emerald-900">
                 <span>{recordStageLabel}</span>
                 <span className="font-mono-num">
                   {recordSeconds > 0 ? `${formatClock(recordSeconds)} · ` : ''}
                   {recordProgress}%
                 </span>
               </div>
-              <div className="h-2 w-full overflow-hidden rounded-full bg-black/50">
+              <div className="h-2 w-full overflow-hidden rounded-full bg-emerald-200">
                 <div
-                  className="h-full bg-emerald-400 transition-all duration-150"
+                  className="h-full bg-emerald-600 transition-all duration-150"
                   style={{ width: `${recordProgress}%` }}
                 />
               </div>
               <button
                 type="button"
                 onClick={() => recordAbortRef.current?.abort()}
-                className="mt-2.5 text-xs font-medium text-rose-300 underline"
+                className="mt-2.5 text-xs font-semibold text-rose-700 underline"
               >
                 বাতিল করুন
               </button>
             </div>
           )}
 
-          {/* Upload & Download Buttons */}
+          {/* 4K Watermark-Free Pro vs Free Fast Download + Schedule / Publish Controls */}
           <div className="space-y-3">
-            <button
-              type="button"
-              onClick={() => void handleDownloadVideo()}
-              disabled={isRecording || isPostingFb || isGeneratingStory}
-              className="btn-studio-amber min-h-[52px] w-full px-5 py-3 text-base"
-            >
-              {isRecording && !isPostingFb ? (
-                <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
-              ) : (
-                <Download className="h-5 w-5" aria-hidden="true" />
-              )}
-              <span>DOWNLOAD VIDEO</span>
-            </button>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={() => void handleDownloadVideo(false)}
+                disabled={isRecording || isPostingFb || isGeneratingStory || isScheduling}
+                className="btn-studio-amber min-h-[50px] w-full px-4 py-3 text-sm font-bold"
+              >
+                {isRecording && !isPostingFb && !isScheduling ? (
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Download className="h-4 w-4" aria-hidden="true" />
+                )}
+                <span>HD ডাউনলোড (&lt;১ মিনিট)</span>
+              </button>
 
-            <button
-              type="button"
-              onClick={() => void handlePostToFacebook()}
-              disabled={isRecording || isPostingFb || isGeneratingStory}
-              className="btn-studio-facebook min-h-[54px] w-full px-5 py-3 text-base"
-            >
-              {isPostingFb ? (
-                <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+              <button
+                type="button"
+                onClick={() => void handleDownloadVideo(true)}
+                disabled={isRecording || isPostingFb || isGeneratingStory || isScheduling}
+                className="btn-studio-primary min-h-[50px] w-full px-4 py-3 text-sm font-bold"
+              >
+                <Crown className="h-4 w-4" aria-hidden="true" />
+                <span>
+                  {isPro4K ? '💎 4K Watermark-ছাড়া ডাউনলোড' : '4K তে ডাউনলোড করো - Pro নাও'}
+                </span>
+              </button>
+            </div>
+            <p className="text-[11px] text-slate-500">
+              {isPro4K
+                ? '✅ Pro অ্যাক্টিভ: Watermark ছাড়াই 4K MP4 এক্সপোর্ট হবে (<১ মিনিটে)।'
+                : 'ফ্রি ডাউনলোডে নিচে ছোট করে "Entire Creator" থাকবে — Pro নিলে Watermark ছাড়াই 4K হবে।'}
+            </p>
+
+            {/* Schedule Toggle: এখনই পোস্ট করো / পরে পোস্ট করো */}
+            <div className="studio-subpanel space-y-3 p-3.5">
+              <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-slate-200 bg-white p-1">
+                <button
+                  type="button"
+                  onClick={() => setPublishMode('now')}
+                  className={`min-h-[38px] rounded-lg px-3 text-xs font-bold ${
+                    publishMode === 'now'
+                      ? 'bg-emerald-600 text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  🚀 এখনই পোস্ট করো
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPublishMode('schedule')}
+                  className={`min-h-[38px] rounded-lg px-3 text-xs font-bold ${
+                    publishMode === 'schedule'
+                      ? 'bg-emerald-600 text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  🕒 পরে পোস্ট করো
+                </button>
+              </div>
+
+              {publishMode === 'now' ? (
+                <button
+                  type="button"
+                  onClick={() => void handlePostToFacebook()}
+                  disabled={isRecording || isPostingFb || isGeneratingStory}
+                  className="btn-studio-facebook min-h-[52px] w-full px-5 py-3 text-sm sm:text-base"
+                >
+                  {isPostingFb ? (
+                    <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Send className="h-5 w-5" aria-hidden="true" />
+                  )}
+                  <span>
+                    {connectedPage
+                      ? `POST NOW TO FACEBOOK - ${connectedPage.pageName}`
+                      : 'POST NOW TO FACEBOOK PAGE'}
+                  </span>
+                </button>
               ) : (
-                <Send className="h-5 w-5" aria-hidden="true" />
+                <div className="space-y-3">
+                  <div>
+                    <label
+                      htmlFor="schedule-datetime-input"
+                      className="mb-1 block text-xs font-bold text-slate-700"
+                    >
+                      পোস্ট করার সময় বেছে নিন (যেমন: রাত ৮টা)
+                    </label>
+                    <input
+                      id="schedule-datetime-input"
+                      type="datetime-local"
+                      value={scheduleDateTime}
+                      onChange={(e) => setScheduleDateTime(e.target.value)}
+                      className="studio-input font-mono-num min-h-[42px] bg-white px-3 text-sm"
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap gap-3 text-xs font-bold text-slate-700">
+                    <label className="inline-flex cursor-pointer items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={scheduleFb}
+                        onChange={(e) => setScheduleFb(e.target.checked)}
+                        className="h-4 w-4 accent-emerald-600"
+                      />
+                      <span>Facebook</span>
+                    </label>
+                    <label className="inline-flex cursor-pointer items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={scheduleTt}
+                        onChange={(e) => setScheduleTt(e.target.checked)}
+                        className="h-4 w-4 accent-emerald-600"
+                      />
+                      <span>TikTok</span>
+                    </label>
+                  </div>
+
+                  {scheduleTt && (
+                    <input
+                      type="password"
+                      value={tiktokToken}
+                      onChange={(e) => setTiktokToken(e.target.value)}
+                      placeholder="TikTok Access Token (TikTok অটো-পোস্টের জন্য)"
+                      className="studio-input min-h-[38px] bg-white px-3 text-xs"
+                    />
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => void handleSchedulePost()}
+                    disabled={isScheduling || isRecording || isGeneratingStory}
+                    className="btn-studio-primary min-h-[48px] w-full text-sm font-bold"
+                  >
+                    {isScheduling ? (
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <CalendarClock className="h-4 w-4" aria-hidden="true" />
+                    )}
+                    <span>🕒 শিডিউল সেভ করুন (ঐ টাইমে অটো পোস্ট হবে)</span>
+                  </button>
+
+                  {scheduleNotice && (
+                    <p className="rounded-lg border border-emerald-300 bg-emerald-50 p-2.5 text-xs font-semibold text-emerald-900">
+                      {scheduleNotice}
+                    </p>
+                  )}
+
+                  {scheduledQueue.length > 0 && (
+                    <div className="space-y-1.5 border-t border-slate-200 pt-2">
+                      <p className="text-[11px] font-bold text-slate-600">
+                        শিডিউল করা পোস্ট ({scheduledQueue.length}):
+                      </p>
+                      {scheduledQueue.slice(0, 4).map((q) => (
+                        <div
+                          key={q.id}
+                          className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <p className="truncate font-bold text-slate-900">{q.title}</p>
+                            <p className="text-[11px] text-slate-500">
+                              {new Date(q.publishAtIso).toLocaleString('bn-BD')} ·{' '}
+                              <span
+                                className={
+                                  q.status === 'posted'
+                                    ? 'font-bold text-emerald-700'
+                                    : q.status === 'failed'
+                                      ? 'font-bold text-rose-700'
+                                      : 'font-bold text-amber-700'
+                                }
+                              >
+                                {q.status === 'posted'
+                                  ? '✅ পোস্ট হয়েছে'
+                                  : q.status === 'failed'
+                                    ? '⚠️ ত্রুটি'
+                                    : '⏳ অপেক্ষমাণ'}
+                              </span>
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteSchedule(q.id)}
+                            aria-label="মুছুন"
+                            className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               )}
-              <span>
-                {connectedPage
-                  ? `POST NOW TO FACEBOOK PAGE - ${connectedPage.pageName}`
-                  : 'POST NOW TO FACEBOOK PAGE'}
-              </span>
-            </button>
+            </div>
           </div>
 
-          {/* Success Banner ("Posted Successfully ✅" + Link) */}
+          {/* Success Banner */}
           {postResult?.ok && (
-            <div className="rounded-xl border border-emerald-500/45 bg-emerald-500/15 p-4 text-emerald-100">
-              <div className="flex items-center gap-2 text-base font-bold text-emerald-300">
+            <div className="rounded-xl border border-emerald-300 bg-emerald-50 p-4 text-emerald-900">
+              <div className="flex items-center gap-2 text-base font-bold text-emerald-800">
                 <CheckCircle2 className="h-5 w-5 shrink-0" aria-hidden="true" />
                 <span>{postResult.message}</span>
               </div>
@@ -1480,7 +2000,7 @@ export function VideoMakerSection({
                   href={postResult.postUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="mt-2 inline-flex items-center gap-1.5 text-sm font-semibold text-white underline decoration-emerald-400 underline-offset-4 hover:text-emerald-200"
+                  className="mt-2 inline-flex items-center gap-1.5 text-sm font-semibold text-emerald-800 underline decoration-emerald-500 underline-offset-4 hover:text-emerald-950"
                 >
                   <span>Facebook-এ পোস্ট দেখুন</span>
                   <ExternalLink className="h-4 w-4" aria-hidden="true" />
@@ -1493,7 +2013,7 @@ export function VideoMakerSection({
           {videoNotice && (
             <div
               role="status"
-              className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-sm leading-relaxed text-amber-200"
+              className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm leading-relaxed text-amber-900"
             >
               {videoNotice}
             </div>
@@ -1501,14 +2021,14 @@ export function VideoMakerSection({
         </div>
       </div>
 
-      {/* Token-Only Facebook Connect Box (Auto Page ID via Graph API v19.0 /me/accounts) */}
-      <div className="mt-6 border-t border-white/[0.08] pt-5">
+      {/* Token-Only Facebook Connect Box */}
+      <div className="mt-6 border-t border-slate-200/80 pt-5">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 text-sm font-semibold text-slate-200">
-            <KeyRound className="h-4 w-4 text-emerald-400" aria-hidden="true" />
+          <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
+            <KeyRound className="h-4 w-4 text-emerald-600" aria-hidden="true" />
             <span>Facebook Page Connect (শুধু Token দিন — Page ID অটো বের হবে)</span>
           </div>
-          <span className="text-xs text-slate-400">
+          <span className="text-xs text-slate-500">
             ৬০ দিন পর নতুন Token বসিয়ে Connect করুন
           </span>
         </div>
@@ -1517,7 +2037,7 @@ export function VideoMakerSection({
           <div className="flex-1">
             <label
               htmlFor="fb-access-token"
-              className="mb-1.5 block text-xs font-medium text-slate-400"
+              className="mb-1.5 block text-xs font-medium text-slate-600"
             >
               Page Access Token
             </label>
@@ -1554,11 +2074,11 @@ export function VideoMakerSection({
         </div>
 
         {connectedPage && (
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/12 px-4 py-3 text-sm font-semibold text-emerald-200">
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-900">
             <span>
               ✅ Connected - {connectedPage.pageName} (Page ID Auto Found)
             </span>
-            <span className="font-mono-num text-xs text-emerald-300/90">
+            <span className="font-mono-num text-xs text-emerald-700">
               ID: {connectedPage.pageId}
             </span>
           </div>
@@ -1567,7 +2087,7 @@ export function VideoMakerSection({
         {connectError && (
           <div
             role="status"
-            className="mt-3 rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-sm text-rose-200"
+            className="mt-3 rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-sm text-rose-800"
           >
             {connectError}
           </div>

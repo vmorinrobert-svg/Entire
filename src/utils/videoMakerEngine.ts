@@ -1,11 +1,20 @@
 import type {
   AnalyzedSentence,
+  DirectorCue,
   EmotionId,
+  StudioMusicMood,
+  VoiceCharacterRole,
   VoiceGender,
   VoiceReferenceProfile,
 } from '../types/voice';
 import { drawCartoonScene } from './cartoonRenderer';
 import { EMOTION_PROFILES } from './emotionEngine';
+import {
+  applyAiDirectorPreTransform,
+  drawAiDirectorAndWatermarkOverlay,
+  exportVideoWithFastWebCodecs,
+  startStudioMusicTrack,
+} from './fastVideoExporter';
 import { drawUniversalMotionGraphicsLayer } from './motionGraphicsEngine';
 import { computeAudioEnvelope, sampleVoiceLevel } from './voiceEnvelope';
 import { fixWebmDuration } from './webmDurationFix';
@@ -35,6 +44,7 @@ export interface StorySegment {
   emotionId: EmotionId;
   sceneIndex: number;
   text: string;
+  directorCue?: DirectorCue;
 }
 
 export interface GeneratedStoryPackage {
@@ -97,12 +107,23 @@ export function normalizeHashtags(rawTags: string[] | string): string {
 
 export async function fetchGeneratedBanglaStory(
   topic: string,
-  durationSec: number
+  durationSec: number,
+  options?: {
+    languageRegion?: string;
+    aiDirector?: boolean;
+    directorMood?: string;
+  }
 ): Promise<GeneratedStoryPackage> {
   const response = await fetch('/api/generate-story', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ topic, durationSec }),
+    body: JSON.stringify({
+      topic,
+      durationSec,
+      languageRegion: options?.languageRegion,
+      aiDirector: options?.aiDirector,
+      directorMood: options?.directorMood,
+    }),
   });
 
   const data = (await response.json()) as {
@@ -115,6 +136,7 @@ export async function fetchGeneratedBanglaStory(
       emotion?: EmotionId;
       sceneIndex?: number;
       text?: string;
+      directorCue?: DirectorCue;
     }>;
   };
 
@@ -146,6 +168,7 @@ export async function fetchGeneratedBanglaStory(
           ? seg.sceneIndex
           : idx % 10,
       text: seg.text!.trim(),
+      directorCue: seg.directorCue,
     }));
 
   if (segments.length === 0) {
@@ -331,11 +354,13 @@ export interface VideoFrameRenderParams {
   voiceLevel?: number;
   syncedActiveIndex?: number;
   syncedLocalProgress?: number;
+  isPro?: boolean;
+  aiDirector?: boolean;
 }
 
 /**
  * Renders a frame using animated 2D Claude-style cartoon characters & scenes
- * (or custom uploaded photos if replaced), paired with synced Bangla subtitles.
+ * (or custom uploaded photos if replaced), paired with synced Bangla subtitles & AI Director effects.
  */
 export function renderVideoFrame({
   ctx,
@@ -353,6 +378,8 @@ export function renderVideoFrame({
   voiceLevel,
   syncedActiveIndex,
   syncedLocalProgress,
+  isPro = false,
+  aiDirector = true,
 }: VideoFrameRenderParams): void {
   const safeDuration = Math.max(1, totalDurationSec);
   const clampedTime = Math.max(0, Math.min(safeDuration, elapsedSec));
@@ -390,16 +417,30 @@ export function renderVideoFrame({
   const sceneSlotIdx = activeSeg
     ? activeSeg.sceneIndex % scenes.length
     : activeIdx % scenes.length;
+  const activeCue = aiDirector
+    ? activeSeg?.directorCue ||
+      activeSentence?.directorCue || {
+        camera: activeEmotion === 'sad' ? 'zoom_in' : activeEmotion === 'angry' ? 'shake' : 'pan_left',
+        effect: activeEmotion === 'sad' ? 'tears' : activeEmotion === 'happy' ? 'sparkles' : 'none',
+      }
+    : undefined;
 
   ctx.clearRect(0, 0, width, height);
 
   const customImg = customImages[sceneSlotIdx];
+  const didPushCamera = applyAiDirectorPreTransform(
+    ctx,
+    width,
+    height,
+    activeCue,
+    localProgress,
+    clampedTime
+  );
   if (customImg && customImg.complete && customImg.naturalWidth > 0) {
     const zoom = 1.03 + localProgress * 0.1;
     const panX = (activeIdx % 2 === 0 ? 1 : -1) * (localProgress - 0.5) * 30;
     drawCustomPhotoCover(ctx, customImg, width, height, zoom, panX);
   } else {
-    // Draw animated 2D Claude-style cartoon scene & character!
     drawCartoonScene(
       ctx,
       width,
@@ -409,6 +450,9 @@ export function renderVideoFrame({
       activeEmotion,
       isTalking
     );
+  }
+  if (didPushCamera) {
+    ctx.restore();
   }
 
   // Contrast scrims for crisp text readability
@@ -564,93 +608,24 @@ export function renderVideoFrame({
   ctx.fillRect(0, height - 7, width, 7);
   ctx.fillStyle = '#10B981';
   ctx.fillRect(0, height - 7, width * progressRatio, 7);
+
+  drawAiDirectorAndWatermarkOverlay({
+    ctx,
+    width,
+    height,
+    elapsedSec: clampedTime,
+    cue: activeCue,
+    isPro,
+  });
 }
 
 export function startAmbientMusic(
   audioCtx: AudioContext,
   destinationNode?: AudioNode,
-  volume = 0.085
+  volume = 0.085,
+  mood: StudioMusicMood = 'ambient'
 ): () => void {
-  const masterGain = audioCtx.createGain();
-  masterGain.gain.value = volume;
-
-  const filter = audioCtx.createBiquadFilter();
-  filter.type = 'lowpass';
-  filter.frequency.value = 1400;
-
-  masterGain.connect(filter);
-  filter.connect(audioCtx.destination);
-  if (destinationNode) {
-    filter.connect(destinationNode);
-  }
-
-  // Emotional cinematic D-minor storytelling progression (Dm -> Bb -> F -> C)
-  const chords = [
-    [146.83, 220.0, 261.63, 349.23],
-    [116.54, 174.61, 233.08, 293.66],
-    [174.61, 220.0, 261.63, 349.23],
-    [130.81, 196.0, 261.63, 329.63],
-  ];
-
-  let step = 0;
-  let stopped = false;
-
-  const playChord = () => {
-    if (stopped) return;
-    const now = audioCtx.currentTime;
-    const notes = chords[step % chords.length];
-    step += 1;
-
-    // Warm sustained pad
-    notes.forEach((freq, idx) => {
-      const osc = audioCtx.createOscillator();
-      const noteGain = audioCtx.createGain();
-      osc.type = idx === 0 ? 'sine' : 'triangle';
-      osc.frequency.setValueAtTime(freq, now);
-
-      noteGain.gain.setValueAtTime(0.0001, now);
-      noteGain.gain.exponentialRampToValueAtTime(idx === 0 ? 0.22 : 0.075, now + 0.55);
-      noteGain.gain.exponentialRampToValueAtTime(0.0001, now + 2.75);
-
-      osc.connect(noteGain);
-      noteGain.connect(masterGain);
-
-      osc.start(now);
-      osc.stop(now + 2.8);
-    });
-
-    // Gentle piano-like arpeggio accents
-    [1, 2, 3].forEach((nIdx, slot) => {
-      const arpTime = now + slot * 0.65;
-      const arpOsc = audioCtx.createOscillator();
-      const arpGain = audioCtx.createGain();
-      arpOsc.type = 'sine';
-      arpOsc.frequency.setValueAtTime(notes[nIdx] * 2, arpTime);
-
-      arpGain.gain.setValueAtTime(0.0001, arpTime);
-      arpGain.gain.exponentialRampToValueAtTime(0.07, arpTime + 0.04);
-      arpGain.gain.exponentialRampToValueAtTime(0.0001, arpTime + 1.1);
-
-      arpOsc.connect(arpGain);
-      arpGain.connect(masterGain);
-      arpOsc.start(arpTime);
-      arpOsc.stop(arpTime + 1.15);
-    });
-  };
-
-  playChord();
-  const intervalId = window.setInterval(playChord, 2600);
-
-  return () => {
-    stopped = true;
-    window.clearInterval(intervalId);
-    try {
-      masterGain.disconnect();
-      filter.disconnect();
-    } catch {
-      // ignore disconnect errors
-    }
-  };
+  return startStudioMusicTrack(audioCtx, mood, destinationNode, volume);
 }
 
 export interface RecordVideoOptions {
@@ -661,6 +636,11 @@ export interface RecordVideoOptions {
   storySegments?: StorySegment[];
   title: string;
   gender: VoiceGender;
+  voiceRole?: VoiceCharacterRole;
+  languageRegion?: string;
+  musicMood?: StudioMusicMood;
+  aiDirector?: boolean;
+  isPro4K?: boolean;
   apiKey: string;
   voiceProfile?: VoiceReferenceProfile | null;
   onProgress: (percent: number, currentSec: number, stageLabel?: string) => void;
@@ -674,22 +654,16 @@ export async function recordVideoBlob(options: RecordVideoOptions): Promise<{
   durationSec: number;
 }> {
   const { width, height } = getCanvasDimensions(options.aspectRatio);
-  const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) {
-    throw new Error('ভিডিও ক্যানভাস চালু করা যায়নি।');
-  }
-
   const customImages = await loadCustomSceneImages(options.scenes);
+  const musicMood: StudioMusicMood = options.musicMood || 'ambient';
+  const isPro4K = Boolean(options.isPro4K);
+  const aiDirector = options.aiDirector !== false;
 
   const audioCtx = new AudioContext();
   if (audioCtx.state === 'suspended') {
     await audioCtx.resume();
   }
   const streamDest = audioCtx.createMediaStreamDestination();
-  const stopMusic = startAmbientMusic(audioCtx, streamDest, 0.08);
 
   interface ScheduledVoiceClip {
     index: number;
@@ -753,7 +727,9 @@ export async function recordVideoBlob(options: RecordVideoOptions): Promise<{
             s,
             effectiveGender,
             options.signal,
-            options.voiceProfile
+            options.voiceProfile,
+            options.voiceRole,
+            options.languageRegion
           );
           rawBytes = synthesized.bytes;
           clipIsFallback = synthesized.isFallback;
@@ -762,7 +738,13 @@ export async function recordVideoBlob(options: RecordVideoOptions): Promise<{
         const decoded = await audioCtx.decodeAudioData(rawBytes.buffer.slice(0) as ArrayBuffer);
         const tuning = clipIsCloud
           ? { rate: 1.0, detuneCents: 0 }
-          : getVoicePlaybackTuning(s, effectiveGender, clipIsFallback, options.voiceProfile);
+          : getVoicePlaybackTuning(
+              s,
+              effectiveGender,
+              clipIsFallback,
+              options.voiceProfile,
+              options.voiceRole
+            );
 
         prepared[i] = {
           buffer: decoded,
@@ -774,7 +756,7 @@ export async function recordVideoBlob(options: RecordVideoOptions): Promise<{
 
         completedCount += 1;
         options.onProgress(
-          Math.round((completedCount / count) * 15),
+          Math.round((completedCount / count) * 20),
           0,
           `ভয়েস অডিও তৈরি হচ্ছে (${completedCount}/${count})...`
         );
@@ -782,9 +764,8 @@ export async function recordVideoBlob(options: RecordVideoOptions): Promise<{
     };
 
     try {
-      await Promise.all([synthWorker(), synthWorker(), synthWorker()]);
+      await Promise.all([synthWorker(), synthWorker(), synthWorker(), synthWorker()]);
     } catch (err) {
-      stopMusic();
       void audioCtx.close();
       throw err;
     }
@@ -815,6 +796,118 @@ export async function recordVideoBlob(options: RecordVideoOptions): Promise<{
     scheduledClips.length > 0
       ? Math.max(2, scheduledClips[scheduledClips.length - 1].endSec + 0.8)
       : options.durationSec;
+
+  const getSyncStateAt = (elapsedSec: number): {
+    syncedActiveIndex?: number;
+    syncedLocalProgress?: number;
+    isTalking: boolean;
+    voiceLevel: number;
+  } => {
+    if (scheduledClips.length === 0) {
+      return {
+        isTalking: true,
+        voiceLevel: sampleVoiceLevel(null, 0, true, elapsedSec),
+      };
+    }
+    if (elapsedSec < scheduledClips[0].startSec) {
+      return {
+        syncedActiveIndex: 0,
+        syncedLocalProgress: 0,
+        isTalking: false,
+        voiceLevel: sampleVoiceLevel(null, 0, false, elapsedSec),
+      };
+    }
+    for (let i = 0; i < scheduledClips.length; i++) {
+      const clip = scheduledClips[i];
+      if (elapsedSec >= clip.startSec && elapsedSec <= clip.endSec) {
+        const span = Math.max(0.05, clip.endSec - clip.startSec);
+        const prog = Math.min(1, (elapsedSec - clip.startSec) / span);
+        return {
+          syncedActiveIndex: clip.index,
+          syncedLocalProgress: prog,
+          isTalking: true,
+          voiceLevel: sampleVoiceLevel(clip.envelope, prog, true, elapsedSec),
+        };
+      }
+      const nextClip = scheduledClips[i + 1];
+      if (nextClip && elapsedSec > clip.endSec && elapsedSec < nextClip.startSec) {
+        return {
+          syncedActiveIndex: nextClip.index,
+          syncedLocalProgress: 0,
+          isTalking: false,
+          voiceLevel: sampleVoiceLevel(null, 0, false, elapsedSec),
+        };
+      }
+    }
+    const lastClip = scheduledClips[scheduledClips.length - 1];
+    return {
+      syncedActiveIndex: lastClip.index,
+      syncedLocalProgress: 1,
+      isTalking: false,
+      voiceLevel: sampleVoiceLevel(null, 1, false, elapsedSec),
+    };
+  };
+
+  // Try ultra-fast offline WebCodecs MP4 export first (< 1 minute even for 4K / 3-min videos!)
+  try {
+    const fastResult = await exportVideoWithFastWebCodecs({
+      logicalWidth: width,
+      logicalHeight: height,
+      totalDurationSec: effectiveDurationSec,
+      clips: scheduledClips,
+      musicMood,
+      isPro4K,
+      signal: options.signal,
+      onProgress: options.onProgress,
+      renderLogicalFrame: (ctx, elapsedSec) => {
+        const sync = getSyncStateAt(elapsedSec);
+        renderVideoFrame({
+          ctx,
+          width,
+          height,
+          elapsedSec,
+          totalDurationSec: effectiveDurationSec,
+          scenes: options.scenes,
+          customImages,
+          sentences: options.sentences,
+          storySegments: options.storySegments,
+          title: options.title,
+          aspectRatio: options.aspectRatio,
+          isTalking: sync.isTalking,
+          voiceLevel: sync.voiceLevel,
+          syncedActiveIndex: sync.syncedActiveIndex,
+          syncedLocalProgress: sync.syncedLocalProgress,
+          isPro: isPro4K,
+          aiDirector,
+        });
+      },
+    });
+    if (fastResult) {
+      void audioCtx.close();
+      return fastResult;
+    }
+  } catch (fastErr) {
+    if (
+      fastErr instanceof Error &&
+      fastErr.message.includes('বাতিল')
+    ) {
+      void audioCtx.close();
+      throw fastErr;
+    }
+    // Fall back transparently to MediaRecorder below
+  }
+
+  const canvasScale = isPro4K ? 2 : 1;
+  const canvas = document.createElement('canvas');
+  canvas.width = width * canvasScale;
+  canvas.height = height * canvasScale;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    void audioCtx.close();
+    throw new Error('ভিডিও ক্যানভাস চালু করা যায়নি।');
+  }
+
+  const stopMusic = startStudioMusicTrack(audioCtx, musicMood, streamDest, 0.08);
 
   const videoStream = canvas.captureStream(30);
   const combinedStream = new MediaStream([
@@ -1036,6 +1129,7 @@ export async function recordVideoBlob(options: RecordVideoOptions): Promise<{
       const elapsedSec = audioElapsed > 0.02 ? audioElapsed : wallElapsed;
       const sync = getSyncState(elapsedSec);
 
+      ctx.setTransform(canvasScale, 0, 0, canvasScale, 0, 0);
       renderVideoFrame({
         ctx,
         width,
@@ -1052,6 +1146,8 @@ export async function recordVideoBlob(options: RecordVideoOptions): Promise<{
         voiceLevel: sync.voiceLevel,
         syncedActiveIndex: sync.syncedActiveIndex,
         syncedLocalProgress: sync.syncedLocalProgress,
+        isPro: isPro4K,
+        aiDirector,
       });
 
       const pct = Math.min(99, 15 + Math.round((elapsedSec / effectiveDurationSec) * 84));

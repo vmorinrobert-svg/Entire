@@ -1,25 +1,59 @@
-import { RotateCcw, Sparkles, User, UserRound } from 'lucide-react';
-import type { EmotionId, VoiceGender, VoiceSettings } from '../types/voice';
+import { Baby, Music, RotateCcw, Sparkles, User, UserCheck, UserRound } from 'lucide-react';
+import type {
+  EmotionId,
+  StudioMusicMood,
+  VoiceCharacterRole,
+  VoiceGender,
+  VoiceSettings,
+} from '../types/voice';
 import { EMOTION_PROFILES, SELECTABLE_EMOTIONS } from '../utils/emotionEngine';
 
 interface StudioControlsProps {
   settings: VoiceSettings;
+  voiceRole: VoiceCharacterRole;
+  musicMood: StudioMusicMood;
   availableBanglaVoicesCount: number;
   onToggleAutoDetect: () => void;
   onSelectManualEmotion: (emotion: EmotionId) => void;
   onSelectGender: (gender: VoiceGender) => void;
+  onSelectVoiceRole: (role: VoiceCharacterRole) => void;
+  onSelectMusicMood: (mood: StudioMusicMood) => void;
   onChangeSpeed: (speed: number) => void;
   onChangePitch: (pitch: number) => void;
   onChangeVolume: (volume: number) => void;
   onResetSliders: () => void;
 }
 
+const VOICE_ROLE_OPTIONS: Array<{
+  id: VoiceCharacterRole;
+  label: string;
+  sub: string;
+  icon: typeof User;
+}> = [
+  { id: 'male', label: 'ছেলে', sub: 'Male', icon: User },
+  { id: 'female', label: 'মেয়ে', sub: 'Female', icon: UserRound },
+  { id: 'child', label: 'বাচ্চা', sub: 'Child', icon: Baby },
+  { id: 'elder', label: 'বুড়া মানুষ', sub: 'Elder', icon: UserCheck },
+];
+
+const MUSIC_MOOD_OPTIONS: Array<{ id: StudioMusicMood; label: string }> = [
+  { id: 'ambient', label: '✨ স্বাভাবিক' },
+  { id: 'cry', label: '😢 কান্নার' },
+  { id: 'horror', label: '👻 ভয়ের' },
+  { id: 'funny', label: '😂 মজার' },
+  { id: 'none', label: '🔇 বন্ধ' },
+];
+
 export function StudioControls({
   settings,
+  voiceRole,
+  musicMood,
   availableBanglaVoicesCount,
   onToggleAutoDetect,
   onSelectManualEmotion,
   onSelectGender,
+  onSelectVoiceRole,
+  onSelectMusicMood,
   onChangeSpeed,
   onChangePitch,
   onChangeVolume,
@@ -30,10 +64,10 @@ export function StudioControls({
       <section id="emotions" className="studio-card p-5 sm:p-6">
         <div className="flex items-start justify-between gap-4">
           <div>
-            <h2 className="font-display text-lg font-bold tracking-tight text-slate-50">
+            <h2 className="font-display text-lg font-bold tracking-tight text-slate-900">
               ইমোশন কন্ট্রোল
             </h2>
-            <p className="mt-0.5 text-sm text-slate-400">
+            <p className="mt-0.5 text-sm text-slate-600">
               অটো মোডে প্রতিটি বাক্যের ভাব বুঝে ভয়েস বদলাবে
             </p>
           </div>
@@ -45,7 +79,7 @@ export function StudioControls({
             className={`min-h-[42px] shrink-0 px-3.5 py-2 text-xs sm:text-sm ${
               settings.autoDetect
                 ? 'btn-studio-primary'
-                : 'btn-studio-secondary text-slate-300'
+                : 'btn-studio-secondary text-slate-700'
             }`}
           >
             <Sparkles className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -53,10 +87,10 @@ export function StudioControls({
           </button>
         </div>
 
-        <div className="mt-5 border-t border-white/[0.07] pt-4">
-          <div className="mb-3 flex items-center justify-between text-xs text-slate-400">
+        <div className="mt-5 border-t border-slate-100 pt-4">
+          <div className="mb-3 flex items-center justify-between text-xs text-slate-500">
             <span>ম্যানুয়াল ইমোশন সিলেক্ট করুন</span>
-            <span className="font-medium text-slate-300">
+            <span className="font-semibold text-slate-700">
               {settings.autoDetect ? 'অটো ডিটেকশন চালু আছে' : 'ম্যানুয়াল মোড সক্রিয়'}
             </span>
           </div>
@@ -72,10 +106,10 @@ export function StudioControls({
                   type="button"
                   onClick={() => onSelectManualEmotion(emotionId)}
                   aria-pressed={isSelected}
-                  className={`flex min-h-[48px] items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-left transition-all duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-400 ${
+                  className={`flex min-h-[48px] items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-left transition-all duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 ${
                     isSelected
-                      ? `${profile.borderClass} ${profile.surfaceClass} text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]`
-                      : 'border-white/[0.08] bg-[#0B0E14] text-slate-300 hover:border-white/[0.2] hover:bg-[#161B26] hover:text-white'
+                      ? `${profile.borderClass} ${profile.surfaceClass} text-slate-950 shadow-xs`
+                      : 'border-slate-200 bg-[#F8FAFC] text-slate-700 hover:border-slate-300 hover:bg-slate-100/70 hover:text-slate-950'
                   }`}
                 >
                   <span className="flex items-center gap-2 truncate text-sm font-semibold">
@@ -84,7 +118,7 @@ export function StudioControls({
                     </span>
                     <span className="truncate">{profile.label}</span>
                   </span>
-                  <span className="font-mono-num shrink-0 text-xs text-slate-400">
+                  <span className="font-mono-num shrink-0 text-xs text-slate-500">
                     {profile.speed}x
                   </span>
                 </button>
@@ -97,67 +131,90 @@ export function StudioControls({
       <section className="studio-card p-5 sm:p-6">
         <div className="flex items-center justify-between gap-3">
           <div>
-            <h2 className="font-display text-lg font-bold tracking-tight text-slate-50">
-              ভয়েস ও সাউন্ড সেটিংস
+            <h2 className="font-display text-lg font-bold tracking-tight text-slate-900">
+              🎙️ ভয়েস বেছে নাও ও সাউন্ড সেটিংস
             </h2>
-            <p className="mt-0.5 text-xs text-slate-400">
-              Bangla (bn-BD)
+            <p className="mt-0.5 text-xs text-slate-500">
+              ছেলে / মেয়ে / বাচ্চা / বুড়া মানুষ
               {availableBanglaVoicesCount > 0
-                ? ` · ${availableBanglaVoicesCount}টি বাংলা ভয়েস পাওয়া গেছে`
-                : ' · স্টুডিও হিউম্যান ভয়েস সক্রিয়'}
+                ? ` · ${availableBanglaVoicesCount}টি বাংলা ভয়েস`
+                : ' · স্টুডিও হিউম্যান ভয়েস'}
             </p>
           </div>
           <button
             type="button"
             onClick={onResetSliders}
-            className="btn-studio-secondary min-h-[38px] px-3 py-1.5 text-xs text-slate-300"
+            className="btn-studio-secondary min-h-[38px] px-3 py-1.5 text-xs text-slate-700"
           >
             <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
             <span>রিসেট</span>
           </button>
         </div>
 
+        {/* 4 Voice Character Roles */}
         <div
           role="group"
-          aria-label="ভয়েস নির্বাচন"
-          className="mt-4 grid grid-cols-2 gap-2 rounded-xl border border-white/[0.07] bg-[#090B0F] p-1.5"
+          aria-label="ভয়েস বেছে নাও"
+          className="mt-4 grid grid-cols-2 gap-2 rounded-xl border border-slate-200 bg-[#F8FAFC] p-1.5 sm:grid-cols-4 lg:grid-cols-2"
         >
-          <button
-            type="button"
-            onClick={() => onSelectGender('male')}
-            aria-pressed={settings.gender === 'male'}
-            className={`min-h-[46px] rounded-lg px-3 py-2 text-sm font-semibold transition-all duration-150 focus-visible:outline-2 focus-visible:outline-emerald-400 ${
-              settings.gender === 'male'
-                ? 'btn-studio-primary rounded-lg'
-                : 'inline-flex items-center justify-center gap-2 whitespace-nowrap text-slate-300 hover:bg-white/[0.05] hover:text-white'
-            }`}
-          >
-            <User className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>Male Voice</span>
-          </button>
+          {VOICE_ROLE_OPTIONS.map((roleOpt) => {
+            const Icon = roleOpt.icon;
+            const active = voiceRole === roleOpt.id;
+            return (
+              <button
+                key={roleOpt.id}
+                type="button"
+                onClick={() => {
+                  onSelectVoiceRole(roleOpt.id);
+                  onSelectGender(
+                    roleOpt.id === 'female' || roleOpt.id === 'child' ? 'female' : 'male'
+                  );
+                }}
+                aria-pressed={active}
+                className={`min-h-[46px] rounded-lg px-3 py-2 text-xs font-bold transition-all duration-150 focus-visible:outline-2 focus-visible:outline-emerald-600 sm:text-sm ${
+                  active
+                    ? 'btn-studio-primary rounded-lg'
+                    : 'inline-flex items-center justify-center gap-1.5 whitespace-nowrap text-slate-700 hover:bg-white hover:text-slate-950'
+                }`}
+              >
+                <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span>{roleOpt.label}</span>
+              </button>
+            );
+          })}
+        </div>
 
-          <button
-            type="button"
-            onClick={() => onSelectGender('female')}
-            aria-pressed={settings.gender === 'female'}
-            className={`min-h-[46px] rounded-lg px-3 py-2 text-sm font-semibold transition-all duration-150 focus-visible:outline-2 focus-visible:outline-emerald-400 ${
-              settings.gender === 'female'
-                ? 'btn-studio-primary rounded-lg'
-                : 'inline-flex items-center justify-center gap-2 whitespace-nowrap text-slate-300 hover:bg-white/[0.05] hover:text-white'
-            }`}
-          >
-            <UserRound className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>Female Voice</span>
-          </button>
+        {/* Background Music Mood Selector */}
+        <div className="mt-4 rounded-xl border border-slate-200 bg-[#F8FAFC] p-3">
+          <div className="mb-2 flex items-center gap-1.5 text-xs font-bold text-slate-700">
+            <Music className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+            <span>পিছনের মিউজিক (কান্না / ভয় / মজার)</span>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {MUSIC_MOOD_OPTIONS.map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => onSelectMusicMood(m.id)}
+                className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                  musicMood === m.id
+                    ? 'border-emerald-600 bg-emerald-600 text-white'
+                    : 'border-slate-200 bg-white text-slate-700 hover:border-emerald-300'
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
         </div>
 
         <div className="mt-6 space-y-5">
           <div>
             <div className="mb-2 flex items-center justify-between text-sm">
-              <label htmlFor="speed-slider" className="font-medium text-slate-200">
+              <label htmlFor="speed-slider" className="font-medium text-slate-700">
                 Speed (কথার গতি)
               </label>
-              <span className="font-mono-num text-sm font-semibold text-emerald-400">
+              <span className="font-mono-num text-sm font-bold text-emerald-700">
                 {settings.speed.toFixed(2)}x
               </span>
             </div>
@@ -180,10 +237,10 @@ export function StudioControls({
 
           <div>
             <div className="mb-2 flex items-center justify-between text-sm">
-              <label htmlFor="pitch-slider" className="font-medium text-slate-200">
+              <label htmlFor="pitch-slider" className="font-medium text-slate-700">
                 Pitch (কণ্ঠের সুর)
               </label>
-              <span className="font-mono-num text-sm font-semibold text-emerald-400">
+              <span className="font-mono-num text-sm font-bold text-emerald-700">
                 {settings.pitch.toFixed(2)}
               </span>
             </div>
@@ -206,10 +263,10 @@ export function StudioControls({
 
           <div>
             <div className="mb-2 flex items-center justify-between text-sm">
-              <label htmlFor="volume-slider" className="font-medium text-slate-200">
+              <label htmlFor="volume-slider" className="font-medium text-slate-700">
                 Volume (সাউন্ড লেভেল)
               </label>
-              <span className="font-mono-num text-sm font-semibold text-emerald-400">
+              <span className="font-mono-num text-sm font-bold text-emerald-700">
                 {Math.round(settings.volume * 100)}%
               </span>
             </div>

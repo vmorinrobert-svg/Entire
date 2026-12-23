@@ -1,6 +1,7 @@
 import {
   BarChart3,
   CheckCircle2,
+  Crown,
   Download,
   ExternalLink,
   Film,
@@ -19,7 +20,12 @@ import {
   Upload,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { VoiceReferenceProfile } from '../types/voice';
+import type {
+  ProAnalyticsSummary,
+  StudioMusicMood,
+  VoiceCharacterRole,
+  VoiceReferenceProfile,
+} from '../types/voice';
 import { EMOTION_PROFILES } from '../utils/emotionEngine';
 import {
   connectVoiceMasterChain,
@@ -64,9 +70,36 @@ const JHOGRA_EXAMPLES = [
 interface ExtraCreatorSuiteProps {
   googleApiKey: string;
   voiceProfile?: VoiceReferenceProfile | null;
+  voiceRole?: VoiceCharacterRole;
+  languageRegion?: string;
+  musicMood?: StudioMusicMood;
+  isPro4K?: boolean;
+  onUnlockPro4K?: () => void;
+  analytics?: ProAnalyticsSummary | null;
+  onRefreshAnalytics?: () => void;
+  onTrackAnalytics?: (payload: {
+    event: 'video_created' | 'video_downloaded';
+    title?: string;
+    category?: string;
+  }) => void;
+  sectionView?: 'all' | 'creative' | 'dashboard' | 'publish';
+  compactTopSpacing?: boolean;
 }
 
-export function ExtraCreatorSuite({ googleApiKey, voiceProfile = null }: ExtraCreatorSuiteProps) {
+export function ExtraCreatorSuite({
+  googleApiKey,
+  voiceProfile = null,
+  voiceRole = 'male',
+  languageRegion = 'standard_bn',
+  musicMood = 'ambient',
+  isPro4K = false,
+  onUnlockPro4K,
+  analytics = null,
+  onRefreshAnalytics,
+  onTrackAnalytics,
+  sectionView = 'all',
+  compactTopSpacing = false,
+}: ExtraCreatorSuiteProps) {
   // Credential boxes (18. Multi-platform + 7/9 Dashboard)
   const [fbToken, setFbToken] = useState<string>(() => {
     try {
@@ -217,6 +250,10 @@ export function ExtraCreatorSuite({ googleApiKey, voiceProfile = null }: ExtraCr
         natok: '🎭 BANGLA NATOK',
         jhogra: '😡 ROAST & COMEDY',
         part2: '📩 PART 2 SPECIAL',
+        school: '🏫 ভর্তি চলছে',
+        complaint: '📢 জরুরি বিজ্ঞপ্তি',
+        islamic: '🕌 ইসলামিক ক্লিপ',
+        baby_rhyme: '👶 বাচ্চার ছড়া',
       };
 
       const dataUrl = renderAutoThumbnailCanvas(canvas, {
@@ -315,8 +352,9 @@ export function ExtraCreatorSuite({ googleApiKey, voiceProfile = null }: ExtraCr
       localProgress: 0,
       isTalking: false,
       aspectRatio,
+      isPro: isPro4K,
     });
-  }, [activePackage, aspectRatio, isPlaying]);
+  }, [activePackage, aspectRatio, isPlaying, isPro4K]);
 
   const unlockSharedAudioContext = (): AudioContext | null => {
     try {
@@ -508,7 +546,7 @@ export function ExtraCreatorSuite({ googleApiKey, voiceProfile = null }: ExtraCr
           if (sessionId !== playSessionRef.current) return;
         }
         if (ctxUnlock.state === 'running') {
-          stopMusicRef.current = startAmbientMusic(ctxUnlock, undefined, 0.08);
+          stopMusicRef.current = startAmbientMusic(ctxUnlock, undefined, 0.08, musicMood);
         }
       }
 
@@ -536,6 +574,7 @@ export function ExtraCreatorSuite({ googleApiKey, voiceProfile = null }: ExtraCr
             elapsed
           ),
           aspectRatio,
+          isPro: isPro4K,
         });
         rafRef.current = window.requestAnimationFrame(loop);
       };
@@ -564,7 +603,14 @@ export function ExtraCreatorSuite({ googleApiKey, voiceProfile = null }: ExtraCr
             // fallback to server tts
           }
         }
-        return synthesizeSentenceWithGemini(s, segGender, undefined, effectiveProfile);
+        return synthesizeSentenceWithGemini(
+          s,
+          segGender,
+          undefined,
+          effectiveProfile,
+          isDualVoiceMode ? segGender : voiceRole,
+          languageRegion
+        );
       };
 
       try {
@@ -616,7 +662,8 @@ export function ExtraCreatorSuite({ googleApiKey, voiceProfile = null }: ExtraCr
             sentences[i],
             segGender,
             res.isFallback,
-            effectiveProfile
+            effectiveProfile,
+            isDualVoiceMode ? segGender : voiceRole
           );
 
           await playClipAudio(
@@ -650,7 +697,7 @@ export function ExtraCreatorSuite({ googleApiKey, voiceProfile = null }: ExtraCr
         }
       }
     },
-    [aspectRatio, googleApiKey, stopPlayback, voiceProfile]
+    [aspectRatio, googleApiKey, isPro4K, languageRegion, musicMood, stopPlayback, voiceProfile, voiceRole]
   );
 
   const handleLoadDashboard = async () => {
@@ -724,6 +771,11 @@ export function ExtraCreatorSuite({ googleApiKey, voiceProfile = null }: ExtraCr
       setActivePackage(pkg);
       setThumbHeadline(pkg.thumbnailHeadline || 'শেষ পর্যন্ত দেখুন 🔥');
       setGeneratingMode(null);
+      onTrackAnalytics?.({
+        event: 'video_created',
+        title: pkg.title,
+        category: pkg.mode,
+      });
 
       // Build thumbnail immediately & launch animated audio/video preview
       setTimeout(() => {
@@ -755,12 +807,13 @@ export function ExtraCreatorSuite({ googleApiKey, voiceProfile = null }: ExtraCr
       });
   };
 
-  const ensureExportedSpecialVideo = async (): Promise<{
+  const ensureExportedSpecialVideo = async (forcePro4K?: boolean): Promise<{
     blob: Blob;
     extension: string;
     durationSec?: number;
   }> => {
-    if (cachedVideo) return cachedVideo;
+    const usePro = forcePro4K ?? isPro4K;
+    if (cachedVideo && usePro === isPro4K) return cachedVideo;
     if (!activePackage) {
       throw new Error('আগে উপরের যেকোনো একটি মোড (Viral / Product Ad / Natok / Jhogra) থেকে ভিডিও বানান।');
     }
@@ -776,6 +829,10 @@ export function ExtraCreatorSuite({ googleApiKey, voiceProfile = null }: ExtraCr
         productImages: productImagesRef.current,
         googleApiKey,
         voiceProfile,
+        voiceRole,
+        languageRegion,
+        musicMood,
+        isPro4K: usePro,
         onProgress: (pct, label) => {
           setRecordPct(pct);
           setRecordLabel(label);
@@ -788,18 +845,31 @@ export function ExtraCreatorSuite({ googleApiKey, voiceProfile = null }: ExtraCr
     }
   };
 
-  const handleDownloadSpecialVideo = async () => {
+  const handleDownloadSpecialVideo = async (forcePro = false) => {
+    if (forcePro && !isPro4K) {
+      onUnlockPro4K?.();
+    }
+    const usePro = forcePro || isPro4K;
     try {
-      const { blob, extension } = await ensureExportedSpecialVideo();
+      const { blob, extension } = await ensureExportedSpecialVideo(usePro);
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `entire-creator-${activePackage?.mode || 'video'}.${extension}`;
+      a.download = `entire-creator-${activePackage?.mode || 'video'}-${usePro ? '4K-pro' : 'hd'}.${extension}`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
       setTimeout(() => URL.revokeObjectURL(url), 60000);
-      setStudioNotice('ভিডিও সফলভাবে ডাউনলোড হয়েছে!');
+      onTrackAnalytics?.({
+        event: 'video_downloaded',
+        title: activePackage?.title,
+        category: usePro ? '4K Pro' : 'HD Free',
+      });
+      setStudioNotice(
+        usePro
+          ? '💎 4K Watermark-ছাড়া Pro ভিডিও ডাউনলোড হয়েছে!'
+          : 'ভিডিও সফলভাবে ডাউনলোড হয়েছে!'
+      );
     } catch (err) {
       setStudioNotice(err instanceof Error ? err.message : 'ভিডিও ডাউনলোড করা যায়নি।');
     }
@@ -857,38 +927,70 @@ export function ExtraCreatorSuite({ googleApiKey, voiceProfile = null }: ExtraCr
     }
   };
 
+  const showDashboardStage = sectionView === 'all' || sectionView === 'dashboard';
+  const showCreativeStage = sectionView === 'all' || sectionView === 'creative';
+  const showPreviewStudio =
+    sectionView === 'all' ||
+    sectionView === 'creative' ||
+    sectionView === 'publish' ||
+    (sectionView === 'dashboard' && Boolean(activePackage));
+  const showPublishCard = sectionView === 'all' || sectionView === 'publish';
+
+  const sectionHeading =
+    sectionView === 'creative'
+      ? {
+          kicker: '০৩ · ভাইরাল গল্প, প্রোডাক্ট অ্যাড, ডাবল-ভয়েস নাটক ও রোস্ট',
+          title: '🔥 ভাইরাল, নাটক, ঝগড়া ও প্রোডাক্ট অ্যাড স্টুডিও',
+          desc: 'এক ক্লিকেই ভাইরাল গল্প, ৩০ সেকেন্ডের পণ্যের বিজ্ঞাপন, ছেলে-মেয়ে ডাবল ভয়েস নাটক বা কমেডি ঝগড়া ভিডিও বানান।',
+        }
+      : sectionView === 'dashboard'
+        ? {
+            kicker: '০৪ · ফেসবুক লাইভ অ্যানালিটিক্স ও কমেন্ট থেকে পার্ট-২',
+            title: '📊 Creator Dashboard & Comment Part-2 Maker',
+            desc: 'Facebook Page-এর মোট ভিডিও, ভিউ, লাইক দেখুন এবং দর্শকদের কমেন্ট থেকে এক ক্লিকে Part 2 ভিডিও তৈরি করুন।',
+          }
+        : sectionView === 'publish'
+          ? {
+              kicker: '০৫ · অটো থাম্বনেইল ও ৩-প্ল্যাটফর্ম অটো পোস্ট',
+              title: '🚀 ১ ক্লিকে Facebook, YouTube Shorts ও TikTok-এ পোস্ট',
+              desc: 'অটো বাংলা থাম্বনেইল ও ক্যাপশন সহ তৈরি হওয়া ভিডিও সরাসরি ডাউনলোড বা তিন প্ল্যাটফর্মে আপলোড করুন।',
+            }
+          : {
+              kicker: '০৩ · অ্যানালিটিক্স, অটো কনটেন্ট ও ৩-প্ল্যাটফর্ম পোস্ট',
+              title: '⚡ Entire Creator — স্মার্ট ভাইরাল, নাটক, বিজ্ঞাপন ও অটো পোস্ট সুইট',
+              desc: 'ড্যাশবোর্ড অ্যানালিটিক্স, কমেন্ট থেকে পার্ট-২, ডাবল-ভয়েস নাটক, রোস্ট ঝগড়া, প্রোডাক্ট অ্যাড ও এক ক্লিকে ৩ প্ল্যাটফর্মে পোস্ট।',
+            };
+
   return (
     <section
       id="entire-creator-suite"
       aria-label="Entire Creator Pro Studio Tools"
-      className="mt-10 space-y-6"
+      className={`space-y-6 ${compactTopSpacing ? 'mt-0' : 'mt-10'}`}
     >
-      {/* Chapter 03 Heading */}
-      <div className="flex flex-col justify-between gap-4 border-b border-white/[0.08] pb-4 sm:flex-row sm:items-end">
+      {/* Dynamic Workspace Header */}
+      <div className="flex flex-col justify-between gap-4 border-b border-slate-200/80 pb-4 sm:flex-row sm:items-end">
         <div>
-          <p className="text-xs font-semibold tracking-wider text-emerald-400">
-            ০৩ · অ্যানালিটিক্স, অটো কনটেন্ট ও ৩-প্ল্যাটফর্ম পোস্ট
+          <p className="text-xs font-bold tracking-wide text-emerald-700">
+            {sectionHeading.kicker}
           </p>
-          <h2 className="mt-1 text-xl font-bold tracking-tight text-slate-50 sm:text-2xl">
-            ⚡ Entire Creator — স্মার্ট ভাইরাল, নাটক, বিজ্ঞাপন ও অটো পোস্ট সুইট
+          <h2 className="font-display mt-1 text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
+            {sectionHeading.title}
           </h2>
-          <p className="mt-1 text-sm text-slate-400">
-            ড্যাশবোর্ড অ্যানালিটিক্স, কমেন্ট থেকে পার্ট-২, ডাবল-ভয়েস নাটক, রোস্ট ঝগড়া, প্রোডাক্ট অ্যাড ও এক ক্লিকে ৩ প্ল্যাটফর্মে পোস্ট।
-          </p>
+          <p className="mt-1 text-sm text-slate-600">{sectionHeading.desc}</p>
         </div>
         <div
           role="group"
           aria-label="রেশিও বাছাই"
-          className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-white/[0.09] bg-[#0B0E14] p-1 text-xs"
+          className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-slate-200 bg-white p-1 text-xs shadow-2xs"
         >
-          <span className="px-2 font-medium text-slate-400">Aspect:</span>
+          <span className="px-2 font-medium text-slate-500">Aspect:</span>
           <button
             type="button"
             onClick={() => setAspectRatio('9:16')}
             className={`min-h-[34px] rounded-lg px-3 font-semibold whitespace-nowrap transition-all ${
               aspectRatio === '9:16'
-                ? 'bg-emerald-500 text-[#03160E] shadow-sm'
-                : 'text-slate-300 hover:bg-white/[0.05]'
+                ? 'bg-emerald-600 text-white shadow-xs'
+                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
             }`}
           >
             Reels 9:16
@@ -898,8 +1000,8 @@ export function ExtraCreatorSuite({ googleApiKey, voiceProfile = null }: ExtraCr
             onClick={() => setAspectRatio('16:9')}
             className={`min-h-[34px] rounded-lg px-3 font-semibold whitespace-nowrap transition-all ${
               aspectRatio === '16:9'
-                ? 'bg-emerald-500 text-[#03160E] shadow-sm'
-                : 'text-slate-300 hover:bg-white/[0.05]'
+                ? 'bg-emerald-600 text-white shadow-xs'
+                : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
             }`}
           >
             YouTube 16:9
@@ -907,20 +1009,126 @@ export function ExtraCreatorSuite({ googleApiKey, voiceProfile = null }: ExtraCr
         </div>
       </div>
 
-      {/* STAGE A: DASHBOARD (#7) & COMMENT PART 2 (#9) */}
-      <div id="dashboard-analytics" className="scroll-mt-24 space-y-6">
+      {/* STAGE A: DASHBOARD (#1 Pro Dashboard + #7 FB Live + #9 Comment Part 2) */}
+      <div
+        id="dashboard-analytics"
+        className={showDashboardStage ? 'scroll-mt-24 space-y-6' : 'hidden'}
+      >
+        {/* CARD 0 (#1): MY STUDIO PRO DASHBOARD */}
+        <article className="studio-card p-5 sm:p-6">
+          <div className="flex flex-col justify-between gap-3 border-b border-slate-200/80 pb-4 sm:flex-row sm:items-center">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white">
+                <BarChart3 className="h-5 w-5" aria-hidden="true" />
+              </div>
+              <div>
+                <h3 className="text-lg font-extrabold text-slate-900">
+                  📊 আমার প্রো ড্যাশবোর্ড (আজকের হিসাব ও ভাইরাল রিপোর্ট)
+                </h3>
+                <p className="text-xs text-slate-600">
+                  আজকে কয়টা ভিডিও বানানো হয়েছে, কয়টা ডাউনলোড হয়েছে ও সবচেয়ে ভাইরাল ভিডিও দেখুন
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {onRefreshAnalytics && (
+                <button
+                  type="button"
+                  onClick={onRefreshAnalytics}
+                  className="btn-studio-secondary min-h-[40px] px-3 text-xs"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>রিফ্রেশ</span>
+                </button>
+              )}
+              {onUnlockPro4K && (
+                <button
+                  type="button"
+                  onClick={onUnlockPro4K}
+                  className={`min-h-[40px] px-3.5 text-xs font-bold ${
+                    isPro4K ? 'btn-studio-secondary border-emerald-300 bg-emerald-50 text-emerald-800' : 'btn-studio-primary'
+                  }`}
+                >
+                  <Crown className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{isPro4K ? '💎 Pro 4K চালু আছে' : '4K Pro আনলক করো'}</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <div className="studio-subpanel p-4">
+              <p className="text-xs font-semibold text-slate-500">আজকে বানানো ভিডিও</p>
+              <p className="font-mono-num mt-1 text-2xl font-extrabold text-slate-900">
+                {analytics ? analytics.todayVideosCreated : 0}টি
+              </p>
+              <p className="mt-0.5 text-[11px] text-slate-500">
+                মোট: {analytics ? analytics.totalVideosCreated : 0}টি ভিডিও
+              </p>
+            </div>
+
+            <div className="studio-subpanel p-4">
+              <p className="text-xs font-semibold text-slate-500">আজকে ডাউনলোড হয়েছে</p>
+              <p className="font-mono-num mt-1 text-2xl font-extrabold text-emerald-700">
+                {analytics ? analytics.todayDownloads : 0}বার
+              </p>
+              <p className="mt-0.5 text-[11px] text-slate-500">
+                মোট: {analytics ? analytics.totalDownloads : 0}বার ডাউনলোড
+              </p>
+            </div>
+
+            <div className="studio-subpanel p-4">
+              <p className="text-xs font-semibold text-slate-500">কোন ভিডিও ভাইরাল হইছে</p>
+              <p className="mt-1 truncate text-sm font-extrabold text-amber-800">
+                {dashboard?.mostViralVideo?.title || analytics?.viralTopTitle || 'এখনো কোনো ডাটা নেই'}
+              </p>
+              <p className="font-mono-num mt-0.5 text-[11px] text-slate-500">
+                {(dashboard?.mostViralVideo?.views ?? analytics?.viralTopViews ?? 0).toLocaleString('en-US')} views
+              </p>
+            </div>
+
+            <div className="studio-subpanel p-4">
+              <p className="text-xs font-semibold text-slate-500">এক্সপোর্ট কোয়ালিটি</p>
+              <p className="mt-1 text-sm font-extrabold text-slate-900">
+                {isPro4K ? '💎 4K Watermark-ছাড়া' : 'Free HD (Watermark সহ)'}
+              </p>
+              <p className="mt-0.5 text-[11px] text-emerald-700">ফাস্ট রেন্ডার (&lt;১ মিনিট)</p>
+            </div>
+          </div>
+
+          {analytics && analytics.recentVideos.length > 0 && (
+            <div className="mt-4 border-t border-slate-100 pt-3">
+              <p className="mb-2 text-xs font-bold text-slate-600">সাম্প্রতিক তৈরি ভিডিও:</p>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {analytics.recentVideos.slice(0, 6).map((rv) => (
+                  <div
+                    key={rv.id}
+                    className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-[#F8FAFC] px-3 py-2 text-xs"
+                  >
+                    <span className="truncate font-semibold text-slate-800">{rv.title}</span>
+                    <span className="font-mono-num shrink-0 text-[11px] text-emerald-700">
+                      ↓{rv.downloads}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </article>
+
         {/* CARD 1 (#7): FACEBOOK CREATOR DASHBOARD */}
         <article className="studio-card p-5 sm:p-6">
           <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
             <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-emerald-500/25 bg-emerald-500/10 text-emerald-400">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-700">
                 <BarChart3 className="h-5 w-5" aria-hidden="true" />
               </div>
               <div>
-                <h3 className="text-lg font-bold text-slate-50">
+                <h3 className="text-lg font-bold text-slate-900">
                   ৭ · Creator Dashboard (Facebook Page লাইভ তথ্য)
                 </h3>
-                <p className="text-xs text-slate-400">
+                <p className="text-xs text-slate-600">
                   Facebook API থেকে সরাসরি মোট ভিডিও, ভিউ, লাইক ও সবচেয়ে ভাইরাল ভিডিও দেখুন
                 </p>
               </div>
@@ -942,38 +1150,38 @@ export function ExtraCreatorSuite({ googleApiKey, voiceProfile = null }: ExtraCr
           </div>
 
           {dashError && (
-            <div className="mt-4 rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-2.5 text-sm text-amber-200">
+            <div className="mt-4 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-sm text-amber-900">
               {dashError}
             </div>
           )}
 
           <div className="mt-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
             <div className="studio-subpanel p-4">
-              <p className="text-xs font-medium text-slate-400">মোট ভিডিও কয়টা</p>
-              <p className="font-mono-num mt-1.5 text-2xl font-bold text-slate-50">
+              <p className="text-xs font-medium text-slate-500">মোট ভিডিও কয়টা</p>
+              <p className="font-mono-num mt-1.5 text-2xl font-bold text-slate-900">
                 {dashboard ? dashboard.totalVideos.toLocaleString('en-US') : '—'}
               </p>
             </div>
             <div className="studio-subpanel p-4">
-              <p className="text-xs font-medium text-slate-400">মোট ভিউ কতো</p>
-              <p className="font-mono-num mt-1.5 text-2xl font-bold text-emerald-400">
+              <p className="text-xs font-medium text-slate-500">মোট ভিউ কতো</p>
+              <p className="font-mono-num mt-1.5 text-2xl font-bold text-emerald-700">
                 {dashboard ? dashboard.totalViews.toLocaleString('en-US') : '—'}
               </p>
             </div>
             <div className="studio-subpanel p-4">
-              <p className="text-xs font-medium text-slate-400">মোট লাইক কতো</p>
-              <p className="font-mono-num mt-1.5 text-2xl font-bold text-sky-400">
+              <p className="text-xs font-medium text-slate-500">মোট লাইক কতো</p>
+              <p className="font-mono-num mt-1.5 text-2xl font-bold text-sky-700">
                 {dashboard ? dashboard.totalLikes.toLocaleString('en-US') : '—'}
               </p>
             </div>
             <div className="studio-subpanel p-4">
-              <p className="text-xs font-medium text-slate-400">কোন ভিডিও সবচেয়ে ভাইরাল</p>
+              <p className="text-xs font-medium text-slate-500">কোন ভিডিও সবচেয়ে ভাইরাল</p>
               {dashboard?.mostViralVideo ? (
                 <div className="mt-1.5">
-                  <p className="truncate text-sm font-bold text-amber-300">
+                  <p className="truncate text-sm font-bold text-amber-800">
                     {dashboard.mostViralVideo.title}
                   </p>
-                  <p className="font-mono-num mt-0.5 text-xs text-slate-400">
+                  <p className="font-mono-num mt-0.5 text-xs text-slate-500">
                     {dashboard.mostViralVideo.views.toLocaleString('en-US')} views
                   </p>
                 </div>
@@ -988,14 +1196,14 @@ export function ExtraCreatorSuite({ googleApiKey, voiceProfile = null }: ExtraCr
         <article className="studio-card p-5 sm:p-6">
           <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
             <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-sky-500/25 bg-sky-500/10 text-sky-400">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-sky-200 bg-sky-50 text-sky-700">
                 <MessageSquareHeart className="h-5 w-5" aria-hidden="true" />
               </div>
               <div>
-                <h3 className="text-lg font-bold text-slate-50">
+                <h3 className="text-lg font-bold text-slate-900">
                   📩 Comment Theke Porer Golpo (Part 2 Auto Maker)
                 </h3>
-                <p className="text-xs text-slate-400">
+                <p className="text-xs text-slate-600">
                   দর্শকেরা যে ভিডিওতে &quot;Porer porbo chai / Part 2 chai / Next chai&quot; লিখেছে, এক ক্লিকে তার Part 2 তৈরি করুন
                 </p>
               </div>
@@ -1006,7 +1214,7 @@ export function ExtraCreatorSuite({ googleApiKey, voiceProfile = null }: ExtraCr
               disabled={isLoadingDash}
               className="btn-studio-secondary min-h-[42px] shrink-0 px-4 text-xs"
             >
-              <RefreshCw className="h-3.5 w-3.5 text-sky-400" aria-hidden="true" />
+              <RefreshCw className="h-3.5 w-3.5 text-sky-600" aria-hidden="true" />
               <span>কমেন্ট চেক করুন</span>
             </button>
           </div>
@@ -1019,13 +1227,13 @@ export function ExtraCreatorSuite({ googleApiKey, voiceProfile = null }: ExtraCr
                   className="studio-subpanel flex flex-col justify-between gap-3 p-4"
                 >
                   <div>
-                    <div className="flex items-center justify-between gap-2 text-xs text-slate-400">
-                      <span className="font-semibold text-slate-200">{c.authorName}</span>
+                    <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
+                      <span className="font-semibold text-slate-800">{c.authorName}</span>
                       <span>
                         {c.isSequelRequest ? '🔥 Part 2 অনুরোধ' : '💬 দর্শকের কমেন্ট'}
                       </span>
                     </div>
-                    <p className="mt-1.5 text-sm font-medium text-slate-100">
+                    <p className="mt-1.5 text-sm font-medium text-slate-900">
                       &ldquo;{c.message}&rdquo;
                     </p>
                     <p className="mt-1 truncate text-xs text-slate-500">
@@ -1055,7 +1263,7 @@ export function ExtraCreatorSuite({ googleApiKey, voiceProfile = null }: ExtraCr
             </div>
           ) : (
             <div className="studio-subpanel mt-4 flex flex-col items-start justify-between gap-3 p-4 sm:flex-row sm:items-center">
-              <p className="text-xs leading-relaxed text-slate-400">
+              <p className="text-xs leading-relaxed text-slate-600">
                 Facebook Token দিয়ে &quot;কমেন্ট চেক করুন&quot; চাপলে আসল কমেন্টগুলো এখানে আসবে। চাইলে নিচে ডেমো কমেন্ট দিয়েও এখনই Part 2 টেস্ট করতে পারেন:
               </p>
               <button
@@ -1067,7 +1275,7 @@ export function ExtraCreatorSuite({ googleApiKey, voiceProfile = null }: ExtraCr
                     commentText: 'Porer porbo chai vaiya! Part 2 taratari den!',
                   })
                 }
-                className="btn-studio-secondary min-h-[40px] shrink-0 border-sky-500/40 bg-sky-500/[0.12] px-3.5 text-xs text-sky-200 hover:border-sky-400/60 hover:bg-sky-500/[0.2]"
+                className="btn-studio-secondary min-h-[40px] shrink-0 border-sky-300 bg-sky-50 px-3.5 text-xs text-sky-800 hover:border-sky-400 hover:bg-sky-100/70"
               >
                 <span>Part 2 ডেমো তৈরি করুন</span>
               </button>
@@ -1077,317 +1285,332 @@ export function ExtraCreatorSuite({ googleApiKey, voiceProfile = null }: ExtraCr
       </div>
 
       {/* STAGE B: MID-STORY AD (#16) & 4 CREATIVE MODES */}
-      {/* CARD 3 (#16): GOLPER VITORE DOKANER BIGGAPON (MID-STORY AD ON/OFF) */}
-      <article className="studio-card p-5 sm:p-6">
-        <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-amber-500/25 bg-amber-500/10 text-amber-400">
-              <ShoppingBag className="h-5 w-5" aria-hidden="true" />
-            </div>
-            <div>
-              <h3 className="text-lg font-bold text-slate-50">
-                🛍️ Golper Majhe Entirebazar er Ad Dhukao
-              </h3>
-              <p className="text-xs text-slate-400">
-                ON রাখলে গল্প / নাটক / ঝগড়ার মাঝখানে নায়ক স্বাভাবিক কথার মতো ১০ সেকেন্ডে আপনার পণ্যের দাম ও গুণ বলবে
-              </p>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            aria-pressed={midAdEnabled}
-            onClick={() => setMidAdEnabled((prev) => !prev)}
-            className={
-              midAdEnabled
-                ? 'btn-studio-amber min-h-[44px] shrink-0 border-amber-400 bg-amber-400/25 px-4 py-2 text-sm text-amber-100'
-                : 'btn-studio-secondary min-h-[44px] shrink-0 px-4 py-2 text-sm'
-            }
-          >
-            <span>{midAdEnabled ? '✅ Mid-Ad: ON' : '⭕ Mid-Ad: OFF'}</span>
-          </button>
-        </div>
-
-        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <div>
-            <label
-              htmlFor="mid-ad-product-name"
-              className="mb-1.5 block text-xs font-medium text-slate-400"
-            >
-              গল্পের ভেতর পণ্যের নাম
-            </label>
-            <input
-              id="mid-ad-product-name"
-              type="text"
-              value={midAdProductName}
-              onChange={(e) => setMidAdProductName(e.target.value)}
-              placeholder="যেমন: প্রিমিয়াম কটন শার্ট"
-              className="studio-input min-h-[44px] px-3.5 text-sm focus:border-amber-400"
-            />
-          </div>
-          <div>
-            <label
-              htmlFor="mid-ad-product-price"
-              className="mb-1.5 block text-xs font-medium text-slate-400"
-            >
-              দাম লিখুন
-            </label>
-            <input
-              id="mid-ad-product-price"
-              type="text"
-              value={midAdProductPrice}
-              onChange={(e) => setMidAdProductPrice(e.target.value)}
-              placeholder="যেমন: ৫০০ টাকা"
-              className="studio-input min-h-[44px] px-3.5 text-sm focus:border-amber-400"
-            />
-          </div>
-        </div>
-      </article>
-
-      {/* 4 CREATIVE MODES GRID: CARDS 4 (#1), 5 (#5), 6 (#8), 7 (#14) */}
-      <div id="creative-modes-grid" className="scroll-mt-24 grid grid-cols-1 gap-6 lg:grid-cols-2">
-        {/* CARD 4 (#1): AUTO VIRAL TOPIC */}
-        <article className="studio-card flex flex-col justify-between p-5 sm:p-6">
-          <div>
+      <div className={showCreativeStage ? 'space-y-6' : 'hidden'}>
+        {/* CARD 3 (#16): GOLPER VITORE DOKANER BIGGAPON (MID-STORY AD ON/OFF) */}
+        <article className="studio-card p-5 sm:p-6">
+          <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
             <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-orange-500/25 bg-orange-500/10 text-orange-400">
-                <Flame className="h-5 w-5" aria-hidden="true" />
-              </div>
-              <h3 className="text-lg font-bold text-slate-50">
-                🔥 Auto Viral Topic (২-৩ মিনিটের ট্রেন্ডিং গল্প)
-              </h3>
-            </div>
-            <p className="mt-3 text-sm leading-relaxed text-slate-400">
-              এক ক্লিকেই বাংলাদেশ ও পাবনা সহ দেশের বিভিন্ন অঞ্চলের ট্রেন্ডিং টপিক বেছে নিয়ে প্রথম ৫ সেকেন্ডে Hook, মাঝখানে Twist এবং শেষে শিক্ষা সহ পূর্ণাঙ্গ ভিডিও বানাবে।
-            </p>
-          </div>
-
-          <button
-            type="button"
-            disabled={generatingMode !== null}
-            onClick={() => void handleGenerateMode('viral')}
-            className="btn-studio-orange mt-5 min-h-[50px] w-full px-5 py-3 text-sm"
-          >
-            {generatingMode === 'viral' ? (
-              <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
-            ) : (
-              <Flame className="h-5 w-5" aria-hidden="true" />
-            )}
-            <span>🔥 Ajker Viral Topic Dao</span>
-          </button>
-        </article>
-
-        {/* CARD 5 (#5): ENTIREBAZAR PRODUCT AD MODE */}
-        <article className="studio-card flex flex-col justify-between p-5 sm:p-6">
-          <div>
-            <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-emerald-500/25 bg-emerald-500/10 text-emerald-400">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-amber-200 bg-amber-50 text-amber-700">
                 <ShoppingBag className="h-5 w-5" aria-hidden="true" />
               </div>
-              <h3 className="text-lg font-bold text-slate-50">
-                🛍️ Entirebazar Product Ad Mode (৩০ সেকেন্ড অ্যাড)
-              </h3>
-            </div>
-            <p className="mt-2.5 text-xs leading-relaxed text-slate-400">
-              পণ্যের ছবি আর দাম দিন—AI নিজেই &quot;অফার! অফার! দেশের সেরা দামে...&quot; স্টাইলে ৩০ সেকেন্ডের বিজ্ঞাপন ভিডিও, ক্যাপশন ও হ্যাশট্যাগ বানিয়ে দেবে।
-            </p>
-
-            <div className="mt-3 grid grid-cols-2 gap-2.5">
-              <input
-                type="text"
-                value={adProductName}
-                onChange={(e) => setAdProductName(e.target.value)}
-                placeholder="পণ্যের নাম"
-                aria-label="প্রোডাক্টের নাম"
-                className="studio-input min-h-[42px] px-3 text-sm"
-              />
-              <input
-                type="text"
-                value={adProductPrice}
-                onChange={(e) => setAdProductPrice(e.target.value)}
-                placeholder="দাম (যেমন: ৫৫০ টাকা)"
-                aria-label="প্রোডাক্টের দাম"
-                className="studio-input min-h-[42px] px-3 text-sm"
-              />
+              <div>
+                <h3 className="text-lg font-bold text-slate-900">
+                  🛍️ Golper Majhe Entirebazar er Ad Dhukao
+                </h3>
+                <p className="text-xs text-slate-600">
+                  ON রাখলে গল্প / নাটক / ঝগড়ার মাঝখানে নায়ক স্বাভাবিক কথার মতো ১০ সেকেন্ডে আপনার পণ্যের দাম ও গুণ বলবে
+                </p>
+              </div>
             </div>
 
-            <div className="mt-3 flex flex-wrap items-center gap-2.5">
-              <label className="btn-studio-secondary min-h-[40px] cursor-pointer border-emerald-500/35 bg-emerald-500/[0.11] px-3.5 text-xs text-emerald-200 hover:border-emerald-400/55 hover:bg-emerald-500/[0.18]">
-                <Upload className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
-                <span>পণ্যের ছবি আপলোড ({productImageUrls.length})</span>
-                <input
-                  type="file"
-                  accept="image/*"
-                  multiple
-                  className="hidden"
-                  onChange={(e) => handleUploadProductPhotos(e.target.files)}
-                />
+            <button
+              type="button"
+              aria-pressed={midAdEnabled}
+              onClick={() => setMidAdEnabled((prev) => !prev)}
+              className={
+                midAdEnabled
+                  ? 'btn-studio-amber min-h-[44px] shrink-0 border-amber-400 bg-amber-100 px-4 py-2 text-sm text-amber-950'
+                  : 'btn-studio-secondary min-h-[44px] shrink-0 px-4 py-2 text-sm'
+              }
+            >
+              <span>{midAdEnabled ? '✅ Mid-Ad: ON' : '⭕ Mid-Ad: OFF'}</span>
+            </button>
+          </div>
+
+          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label
+                htmlFor="mid-ad-product-name"
+                className="mb-1.5 block text-xs font-medium text-slate-600"
+              >
+                গল্পের ভেতর পণ্যের নাম
               </label>
-              {productImageUrls.map((src, idx) => (
-                <img
-                  key={idx}
-                  src={src}
-                  alt={`Product preview ${idx + 1}`}
-                  className="h-10 w-10 rounded-lg border border-white/15 object-cover"
+              <input
+                id="mid-ad-product-name"
+                type="text"
+                value={midAdProductName}
+                onChange={(e) => setMidAdProductName(e.target.value)}
+                placeholder="যেমন: প্রিমিয়াম কটন শার্ট"
+                className="studio-input min-h-[44px] px-3.5 text-sm focus:border-amber-500"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="mid-ad-product-price"
+                className="mb-1.5 block text-xs font-medium text-slate-600"
+              >
+                দাম লিখুন
+              </label>
+              <input
+                id="mid-ad-product-price"
+                type="text"
+                value={midAdProductPrice}
+                onChange={(e) => setMidAdProductPrice(e.target.value)}
+                placeholder="যেমন: ৫০০ টাকা"
+                className="studio-input min-h-[44px] px-3.5 text-sm focus:border-amber-500"
+              />
+            </div>
+          </div>
+        </article>
+
+        {/* 4 CREATIVE MODES GRID */}
+        <div id="creative-modes-grid" className="scroll-mt-24 grid grid-cols-1 gap-6 lg:grid-cols-2">
+          {/* CARD 4 (#1): AUTO VIRAL TOPIC */}
+          <article className="studio-card flex flex-col justify-between p-5 sm:p-6">
+            <div>
+              <div className="flex items-center gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-orange-200 bg-orange-50 text-orange-600">
+                  <Flame className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <h3 className="text-lg font-bold text-slate-900">
+                  🔥 Auto Viral Topic (২-৩ মিনিটের ট্রেন্ডিং গল্প)
+                </h3>
+              </div>
+              <p className="mt-3 text-sm leading-relaxed text-slate-600">
+                এক ক্লিকেই বাংলাদেশ ও পাবনা সহ দেশের বিভিন্ন অঞ্চলের ট্রেন্ডিং টপিক বেছে নিয়ে প্রথম ৫ সেকেন্ডে Hook, মাঝখানে Twist এবং শেষে শিক্ষা সহ পূর্ণাঙ্গ ভিডিও বানাবে।
+              </p>
+            </div>
+
+            <button
+              type="button"
+              disabled={generatingMode !== null}
+              onClick={() => void handleGenerateMode('viral')}
+              className="btn-studio-orange mt-5 min-h-[50px] w-full px-5 py-3 text-sm"
+            >
+              {generatingMode === 'viral' ? (
+                <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Flame className="h-5 w-5" aria-hidden="true" />
+              )}
+              <span>🔥 Ajker Viral Topic Dao</span>
+            </button>
+          </article>
+
+          {/* CARD 5 (#5): ENTIREBAZAR PRODUCT AD MODE */}
+          <article className="studio-card flex flex-col justify-between p-5 sm:p-6">
+            <div>
+              <div className="flex items-center gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-700">
+                  <ShoppingBag className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <h3 className="text-lg font-bold text-slate-900">
+                  🛍️ Entirebazar Product Ad Mode (৩০ সেকেন্ড অ্যাড)
+                </h3>
+              </div>
+              <p className="mt-2.5 text-xs leading-relaxed text-slate-600">
+                পণ্যের ছবি আর দাম দিন—AI নিজেই &quot;অফার! অফার! দেশের সেরা দামে...&quot; স্টাইলে ৩০ সেকেন্ডের বিজ্ঞাপন ভিডিও, ক্যাপশন ও হ্যাশট্যাগ বানিয়ে দেবে।
+              </p>
+
+              <div className="mt-3 grid grid-cols-2 gap-2.5">
+                <input
+                  type="text"
+                  value={adProductName}
+                  onChange={(e) => setAdProductName(e.target.value)}
+                  placeholder="পণ্যের নাম"
+                  aria-label="প্রোডাক্টের নাম"
+                  className="studio-input min-h-[42px] px-3 text-sm"
                 />
-              ))}
+                <input
+                  type="text"
+                  value={adProductPrice}
+                  onChange={(e) => setAdProductPrice(e.target.value)}
+                  placeholder="দাম (যেমন: ৫৫০ টাকা)"
+                  aria-label="প্রোডাক্টের দাম"
+                  className="studio-input min-h-[42px] px-3 text-sm"
+                />
+              </div>
+
+              <div className="mt-3 flex flex-wrap items-center gap-2.5">
+                <label className="btn-studio-secondary min-h-[40px] cursor-pointer border-emerald-300 bg-emerald-50 px-3.5 text-xs text-emerald-800 hover:border-emerald-400 hover:bg-emerald-100/70">
+                  <Upload className="h-3.5 w-3.5 text-emerald-700" aria-hidden="true" />
+                  <span>পণ্যের ছবি আপলোড ({productImageUrls.length})</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    className="hidden"
+                    onChange={(e) => handleUploadProductPhotos(e.target.files)}
+                  />
+                </label>
+                {productImageUrls.map((src, idx) => (
+                  <img
+                    key={idx}
+                    src={src}
+                    alt={`Product preview ${idx + 1}`}
+                    className="h-10 w-10 rounded-lg border border-slate-200 object-cover"
+                  />
+                ))}
+              </div>
             </div>
-          </div>
 
-          <button
-            type="button"
-            disabled={generatingMode !== null}
-            onClick={() => void handleGenerateMode('product_ad')}
-            className="btn-studio-primary mt-5 min-h-[50px] w-full px-5 py-3 text-sm"
-          >
-            {generatingMode === 'product_ad' ? (
-              <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
-            ) : (
-              <ShoppingBag className="h-5 w-5" aria-hidden="true" />
-            )}
-            <span>🛍️ Product er Video Banao</span>
-          </button>
-        </article>
+            <button
+              type="button"
+              disabled={generatingMode !== null}
+              onClick={() => void handleGenerateMode('product_ad')}
+              className="btn-studio-primary mt-5 min-h-[50px] w-full px-5 py-3 text-sm"
+            >
+              {generatingMode === 'product_ad' ? (
+                <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+              ) : (
+                <ShoppingBag className="h-5 w-5" aria-hidden="true" />
+              )}
+              <span>🛍️ Product er Video Banao</span>
+            </button>
+          </article>
 
-        {/* CARD 6 (#8): DOUBLE VOICE NATOK MODE */}
-        <article className="studio-card flex flex-col justify-between p-5 sm:p-6">
-          <div>
-            <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-pink-500/25 bg-pink-500/10 text-pink-400">
+          {/* CARD 6 (#8): DOUBLE VOICE NATOK MODE */}
+          <article className="studio-card flex flex-col justify-between p-5 sm:p-6">
+            <div>
+              <div className="flex items-center gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-pink-200 bg-pink-50 text-pink-700">
+                  <Theater className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <h3 className="text-lg font-bold text-slate-900">
+                  🎭 Double Voice Natok Mode (ছেলে + মেয়ে ভয়েস)
+                </h3>
+              </div>
+              <p className="mt-2.5 text-xs leading-relaxed text-slate-600">
+                ছেলে বললে ছেলের ২ডি কার্টুন ও পুরুষ কণ্ঠ, মেয়ে বললে মেয়ের ২ডি কার্টুন ও নারী কণ্ঠে ২-৩ মিনিটের আবেগঘন সংলাপ নাটক।
+              </p>
+              <input
+                type="text"
+                value={natokTopic}
+                onChange={(e) => setNatokTopic(e.target.value)}
+                placeholder="নাটকের বিষয় লিখুন..."
+                aria-label="নাটকের বিষয়"
+                className="studio-input mt-3.5 min-h-[44px] px-3.5 text-sm focus:border-pink-500"
+              />
+            </div>
+
+            <button
+              type="button"
+              disabled={generatingMode !== null}
+              onClick={() => void handleGenerateMode('natok', { topic: natokTopic })}
+              className="btn-studio-natok mt-5 min-h-[50px] w-full px-5 py-3 text-sm"
+            >
+              {generatingMode === 'natok' ? (
+                <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+              ) : (
                 <Theater className="h-5 w-5" aria-hidden="true" />
+              )}
+              <span>🎭 Natok Banao</span>
+            </button>
+          </article>
+
+          {/* CARD 7 (#14): JHOGRA / ROAST VIDEO MODE */}
+          <article className="studio-card flex flex-col justify-between p-5 sm:p-6">
+            <div>
+              <div className="flex items-center gap-3">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-rose-200 bg-rose-50 text-rose-700">
+                  <Swords className="h-5 w-5" aria-hidden="true" />
+                </div>
+                <h3 className="text-lg font-bold text-slate-900">
+                  😡 Jhogra / Roast Video Mode (ফানি সাউন্ড ইফেক্ট)
+                </h3>
               </div>
-              <h3 className="text-lg font-bold text-slate-50">
-                🎭 Double Voice Natok Mode (ছেলে + মেয়ে ভয়েস)
-              </h3>
+              <p className="mt-2.5 text-xs leading-relaxed text-slate-600">
+                ২টি কণ্ঠে মজার ঝগড়া ও রোস্ট—মাঝখানে কমেডি সাউন্ড ইফেক্ট (Boing, Rimshot, Horn) এবং বাংলা সাবটাইটেল।
+              </p>
+              <input
+                type="text"
+                value={jhograTopic}
+                onChange={(e) => setJhograTopic(e.target.value)}
+                placeholder="টপিক লিখুন..."
+                aria-label="ঝগড়া ভিডিওর বিষয়"
+                className="studio-input mt-3.5 min-h-[44px] px-3.5 text-sm focus:border-rose-500"
+              />
+              <div className="mt-2.5 flex flex-wrap gap-1.5">
+                {JHOGRA_EXAMPLES.map((ex) => (
+                  <button
+                    key={ex}
+                    type="button"
+                    onClick={() => setJhograTopic(ex)}
+                    className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
+                      jhograTopic === ex
+                        ? 'border-rose-400 bg-rose-50 text-rose-800'
+                        : 'border-slate-200 bg-[#F8FAFC] text-slate-600 hover:border-slate-300 hover:text-slate-900'
+                    }`}
+                  >
+                    {ex}
+                  </button>
+                ))}
+              </div>
             </div>
-            <p className="mt-2.5 text-xs leading-relaxed text-slate-400">
-              ছেলে বললে ছেলের ২ডি কার্টুন ও পুরুষ কণ্ঠ, মেয়ে বললে মেয়ের ২ডি কার্টুন ও নারী কণ্ঠে ২-৩ মিনিটের আবেগঘন সংলাপ নাটক।
-            </p>
-            <input
-              type="text"
-              value={natokTopic}
-              onChange={(e) => setNatokTopic(e.target.value)}
-              placeholder="নাটকের বিষয় লিখুন..."
-              aria-label="নাটকের বিষয়"
-              className="studio-input mt-3.5 min-h-[44px] px-3.5 text-sm focus:border-pink-400"
-            />
-          </div>
 
-          <button
-            type="button"
-            disabled={generatingMode !== null}
-            onClick={() => void handleGenerateMode('natok', { topic: natokTopic })}
-            className="btn-studio-natok mt-5 min-h-[50px] w-full px-5 py-3 text-sm"
-          >
-            {generatingMode === 'natok' ? (
-              <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
-            ) : (
-              <Theater className="h-5 w-5" aria-hidden="true" />
-            )}
-            <span>🎭 Natok Banao</span>
-          </button>
-        </article>
-
-        {/* CARD 7 (#14): JHOGRA / ROAST VIDEO MODE */}
-        <article className="studio-card flex flex-col justify-between p-5 sm:p-6">
-          <div>
-            <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-rose-500/25 bg-rose-500/10 text-rose-400">
+            <button
+              type="button"
+              disabled={generatingMode !== null}
+              onClick={() => void handleGenerateMode('jhogra', { topic: jhograTopic })}
+              className="btn-studio-roast mt-5 min-h-[50px] w-full px-5 py-3 text-sm"
+            >
+              {generatingMode === 'jhogra' ? (
+                <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+              ) : (
                 <Swords className="h-5 w-5" aria-hidden="true" />
-              </div>
-              <h3 className="text-lg font-bold text-slate-50">
-                😡 Jhogra / Roast Video Mode (ফানি সাউন্ড ইফেক্ট)
-              </h3>
-            </div>
-            <p className="mt-2.5 text-xs leading-relaxed text-slate-400">
-              ২টি কণ্ঠে মজার ঝগড়া ও রোস্ট—মাঝখানে কমেডি সাউন্ড ইফেক্ট (Boing, Rimshot, Horn) এবং বাংলা সাবটাইটেল।
-            </p>
-            <input
-              type="text"
-              value={jhograTopic}
-              onChange={(e) => setJhograTopic(e.target.value)}
-              placeholder="টপিক লিখুন..."
-              aria-label="ঝগড়া ভিডিওর বিষয়"
-              className="studio-input mt-3.5 min-h-[44px] px-3.5 text-sm focus:border-rose-400"
-            />
-            <div className="mt-2.5 flex flex-wrap gap-1.5">
-              {JHOGRA_EXAMPLES.map((ex) => (
-                <button
-                  key={ex}
-                  type="button"
-                  onClick={() => setJhograTopic(ex)}
-                  className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
-                    jhograTopic === ex
-                      ? 'border-rose-400/60 bg-rose-500/15 text-rose-200'
-                      : 'border-white/[0.08] bg-[#0B0E14] text-slate-400 hover:border-white/20 hover:text-slate-200'
-                  }`}
-                >
-                  {ex}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <button
-            type="button"
-            disabled={generatingMode !== null}
-            onClick={() => void handleGenerateMode('jhogra', { topic: jhograTopic })}
-            className="btn-studio-roast mt-5 min-h-[50px] w-full px-5 py-3 text-sm"
-          >
-            {generatingMode === 'jhogra' ? (
-              <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
-            ) : (
-              <Swords className="h-5 w-5" aria-hidden="true" />
-            )}
-            <span>😡 Jhogra Video Banao</span>
-          </button>
-        </article>
+              )}
+              <span>😡 Jhogra Video Banao</span>
+            </button>
+          </article>
+        </div>
       </div>
 
-      {/* STAGE C: AUTO THUMBNAIL MAKER (#2) & MULTI-PLATFORM POST (#18) */}
-      {/* CARD 8 (#2): AUTO THUMBNAIL MAKER & SPECIAL VIDEO STUDIO PREVIEW */}
-      <article ref={studioPreviewRef} className="studio-card p-5 sm:p-6">
-        <div className="flex flex-col justify-between gap-3 border-b border-white/[0.08] pb-4 sm:flex-row sm:items-center">
+      {/* STAGE C: AUTO THUMBNAIL MAKER (#2) — always mounted to keep canvas refs intact */}
+      <article
+        ref={studioPreviewRef}
+        className={showPreviewStudio ? 'studio-card p-5 sm:p-6' : 'hidden'}
+      >
+        <div className="flex flex-col justify-between gap-3 border-b border-slate-200/80 pb-4 sm:flex-row sm:items-center">
           <div>
-            <h3 className="text-lg font-bold text-slate-50">
+            <h3 className="text-lg font-bold text-slate-900">
               🖼️ Auto Thumbnail Maker &amp; প্রো ভিডিও প্রিভিউ স্টুডিও
             </h3>
-            <p className="mt-0.5 text-xs text-slate-400">
+            <p className="mt-0.5 text-xs text-slate-600">
               উপরের Viral / Product Ad / Natok / Jhogra / Part 2 বাটনে চাপলেই এখানে অটো বাংলা থাম্বনেইল ও ভিডিও তৈরি হয়ে চলবে (Facebook-এ পোস্ট করার সময় এই থাম্বনেইল অটো যুক্ত হবে)
             </p>
           </div>
           {activePackage && (
-            <button
-              type="button"
-              disabled={isRecording || isMultiPosting}
-              onClick={() => void handleDownloadSpecialVideo()}
-              className="btn-studio-secondary min-h-[42px] shrink-0 border-emerald-500/40 bg-emerald-500/[0.12] px-4 text-xs text-emerald-200 hover:border-emerald-400/60 hover:bg-emerald-500/[0.2]"
-            >
-              {isRecording ? (
-                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-              ) : (
-                <Download className="h-4 w-4 text-emerald-400" aria-hidden="true" />
-              )}
-              <span>ভিডিও ডাউনলোড করুন</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={isRecording || isMultiPosting}
+                onClick={() => void handleDownloadSpecialVideo(false)}
+                className="btn-studio-secondary min-h-[40px] shrink-0 border-emerald-300 bg-emerald-50 px-3.5 text-xs text-emerald-800 hover:border-emerald-400 hover:bg-emerald-100/70"
+              >
+                {isRecording ? (
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Download className="h-4 w-4 text-emerald-700" aria-hidden="true" />
+                )}
+                <span>HD ডাউনলোড</span>
+              </button>
+              <button
+                type="button"
+                disabled={isRecording || isMultiPosting}
+                onClick={() => void handleDownloadSpecialVideo(true)}
+                className="btn-studio-primary min-h-[40px] shrink-0 px-3.5 text-xs font-bold"
+              >
+                <Crown className="h-4 w-4" aria-hidden="true" />
+                <span>{isPro4K ? '💎 4K ডাউনলোড' : '4K তে ডাউনলোড করো - Pro নাও'}</span>
+              </button>
+            </div>
           )}
         </div>
 
         {studioNotice && (
-          <div className="mt-4 rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-2.5 text-sm text-amber-200">
+          <div className="mt-4 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-sm text-amber-900">
             {studioNotice}
           </div>
         )}
 
         {isRecording && (
-          <div className="studio-subpanel mt-4 border-emerald-500/30 p-3.5">
-            <div className="mb-1.5 flex items-center justify-between text-xs font-semibold text-emerald-300">
+          <div className="studio-subpanel mt-4 border-emerald-300 bg-emerald-50 p-3.5">
+            <div className="mb-1.5 flex items-center justify-between text-xs font-semibold text-emerald-900">
               <span>{recordLabel}</span>
               <span className="font-mono-num">{recordPct}%</span>
             </div>
-            <div className="h-2 w-full overflow-hidden rounded-full bg-white/10">
+            <div className="h-2 w-full overflow-hidden rounded-full bg-emerald-200">
               <div
-                className="h-full bg-emerald-500 transition-all"
+                className="h-full bg-emerald-600 transition-all"
                 style={{ width: `${recordPct}%` }}
               />
             </div>
@@ -1399,7 +1622,7 @@ export function ExtraCreatorSuite({ googleApiKey, voiceProfile = null }: ExtraCr
           {/* Auto Thumbnail Column */}
           <div className="studio-subpanel space-y-3 p-4">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-sm font-bold text-amber-300">
+              <span className="text-sm font-bold text-amber-800">
                 ✨ অটো-তৈরি থাম্বনেইল (Auto Use on Post)
               </span>
               <button
@@ -1407,20 +1630,20 @@ export function ExtraCreatorSuite({ googleApiKey, voiceProfile = null }: ExtraCr
                 onClick={handleDownloadThumbnail}
                 className="btn-studio-secondary min-h-[36px] px-3 text-xs"
               >
-                <ImageDown className="h-3.5 w-3.5 text-amber-300" aria-hidden="true" />
+                <ImageDown className="h-3.5 w-3.5 text-amber-700" aria-hidden="true" />
                 <span>PNG ডাউনলোড</span>
               </button>
             </div>
 
             <canvas
               ref={thumbCanvasRef}
-              className="aspect-video w-full rounded-xl border border-white/10 object-contain"
+              className="aspect-video w-full rounded-xl border border-slate-200 object-contain"
             />
 
             <div>
               <label
                 htmlFor="thumb-headline-input"
-                className="mb-1.5 block text-xs font-medium text-slate-400"
+                className="mb-1.5 block text-xs font-medium text-slate-600"
               >
                 থাম্বনেইলের বড় বাংলা লেখা বদলান:
               </label>
@@ -1429,15 +1652,15 @@ export function ExtraCreatorSuite({ googleApiKey, voiceProfile = null }: ExtraCr
                 type="text"
                 value={thumbHeadline}
                 onChange={(e) => setThumbHeadline(e.target.value)}
-                className="studio-input min-h-[42px] px-3 text-sm font-bold text-amber-300 focus:border-amber-400"
+                className="studio-input min-h-[42px] px-3 text-sm font-bold text-amber-900 focus:border-amber-500"
               />
             </div>
 
             {activePackage && (
-              <div className="space-y-2 border-t border-white/[0.08] pt-3 text-xs">
-                <p className="font-bold text-slate-100">{activePackage.title}</p>
-                <p className="whitespace-pre-line text-slate-300">{activePackage.caption}</p>
-                <p className="text-emerald-400">{activePackage.hashtags}</p>
+              <div className="space-y-2 border-t border-slate-200/80 pt-3 text-xs">
+                <p className="font-bold text-slate-900">{activePackage.title}</p>
+                <p className="whitespace-pre-line text-slate-600">{activePackage.caption}</p>
+                <p className="font-medium text-emerald-700">{activePackage.hashtags}</p>
               </div>
             )}
           </div>
@@ -1445,7 +1668,7 @@ export function ExtraCreatorSuite({ googleApiKey, voiceProfile = null }: ExtraCr
           {/* Live Video Preview Column */}
           <div className="studio-subpanel space-y-3 p-4">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-sm font-bold text-emerald-400">
+              <span className="text-sm font-bold text-emerald-700">
                 🎬 লাইভ প্রিভিউ ({aspectRatio}) · সংলাপ {activeLineIdx + 1}/
                 {activePackage?.segments.length || 0}
               </span>
@@ -1484,7 +1707,7 @@ export function ExtraCreatorSuite({ googleApiKey, voiceProfile = null }: ExtraCr
               </div>
             </div>
 
-            <div className="flex justify-center overflow-hidden rounded-xl border border-white/[0.08] bg-black">
+            <div className="flex justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-950">
               <canvas
                 ref={videoCanvasRef}
                 className={
@@ -1505,11 +1728,11 @@ export function ExtraCreatorSuite({ googleApiKey, voiceProfile = null }: ExtraCr
                       key={idx}
                       className={`rounded-lg border px-3 py-2 transition-colors ${
                         active
-                          ? 'border-emerald-500/60 bg-emerald-500/12 text-slate-50'
-                          : 'border-white/[0.06] bg-[#11151D] text-slate-300'
+                          ? 'border-emerald-500 bg-emerald-50 text-slate-950'
+                          : 'border-slate-200 bg-white text-slate-700'
                       }`}
                     >
-                      <span className="font-bold text-emerald-400">
+                      <span className="font-bold text-emerald-700">
                         {seg.speakerLabel} ({emo.emoji}):
                       </span>{' '}
                       {seg.text}
@@ -1522,20 +1745,23 @@ export function ExtraCreatorSuite({ googleApiKey, voiceProfile = null }: ExtraCr
         </div>
 
         {!activePackage && (
-          <div className="studio-subpanel mt-4 border-dashed p-6 text-center text-sm text-slate-400">
+          <div className="studio-subpanel mt-4 border-dashed p-6 text-center text-sm text-slate-600">
             উপরের যেকোনো একটি বাটনে (যেমন 🔥 Ajker Viral Topic Dao, 🛍️ Product er Video Banao, 🎭 Natok Banao, অথবা 😡 Jhogra Video Banao) চাপ দিন—সাথে সাথে অটো থাম্বনেইল ও ভিডিও এখানে চালু হয়ে যাবে।
           </div>
         )}
       </article>
 
       {/* CARD 9 (#18): EK CLICK E 3 PLATFORM E POST */}
-      <article id="multi-platform-post" className="studio-card scroll-mt-24 p-5 sm:p-6">
+      <article
+        id="multi-platform-post"
+        className={showPublishCard ? 'studio-card scroll-mt-24 p-5 sm:p-6' : 'hidden'}
+      >
         <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
           <div>
-            <h3 className="text-lg font-bold text-slate-50">
+            <h3 className="text-lg font-bold text-slate-900">
               🚀 Ek Click E 3 Platform E Post (Facebook Reels · YouTube Shorts · TikTok)
             </h3>
-            <p className="mt-0.5 text-xs text-slate-400">
+            <p className="mt-0.5 text-xs text-slate-600">
               যেসব প্ল্যাটফর্ম টিক দেবেন, ১ বার পোস্ট চাপলেই সব জায়গায় ভিডিও (অটো থাম্বনেইল, টাইটেল ও ক্যাপশন সহ) আপলোড হয়ে যাবে
             </p>
           </div>
@@ -1543,30 +1769,30 @@ export function ExtraCreatorSuite({ googleApiKey, voiceProfile = null }: ExtraCr
 
         {/* 3 Tick Boxes */}
         <div className="mt-4 flex flex-wrap gap-3">
-          <label className="studio-subpanel inline-flex min-h-[44px] cursor-pointer items-center gap-2.5 px-4 text-sm font-semibold text-slate-100 transition-colors hover:border-white/20">
+          <label className="studio-subpanel inline-flex min-h-[44px] cursor-pointer items-center gap-2.5 px-4 text-sm font-semibold text-slate-800 transition-colors hover:border-slate-300">
             <input
               type="checkbox"
               checked={postFb}
               onChange={(e) => setPostFb(e.target.checked)}
-              className="h-4 w-4 accent-emerald-500"
+              className="h-4 w-4 accent-emerald-600"
             />
             <span>✅ Facebook Reels</span>
           </label>
-          <label className="studio-subpanel inline-flex min-h-[44px] cursor-pointer items-center gap-2.5 px-4 text-sm font-semibold text-slate-100 transition-colors hover:border-white/20">
+          <label className="studio-subpanel inline-flex min-h-[44px] cursor-pointer items-center gap-2.5 px-4 text-sm font-semibold text-slate-800 transition-colors hover:border-slate-300">
             <input
               type="checkbox"
               checked={postYt}
               onChange={(e) => setPostYt(e.target.checked)}
-              className="h-4 w-4 accent-emerald-500"
+              className="h-4 w-4 accent-emerald-600"
             />
             <span>✅ YouTube Shorts</span>
           </label>
-          <label className="studio-subpanel inline-flex min-h-[44px] cursor-pointer items-center gap-2.5 px-4 text-sm font-semibold text-slate-100 transition-colors hover:border-white/20">
+          <label className="studio-subpanel inline-flex min-h-[44px] cursor-pointer items-center gap-2.5 px-4 text-sm font-semibold text-slate-800 transition-colors hover:border-slate-300">
             <input
               type="checkbox"
               checked={postTt}
               onChange={(e) => setPostTt(e.target.checked)}
-              className="h-4 w-4 accent-emerald-500"
+              className="h-4 w-4 accent-emerald-600"
             />
             <span>✅ TikTok</span>
           </label>
@@ -1577,7 +1803,7 @@ export function ExtraCreatorSuite({ googleApiKey, voiceProfile = null }: ExtraCr
           <div>
             <label
               htmlFor="multi-fb-token"
-              className="mb-1.5 block text-xs font-medium text-slate-400"
+              className="mb-1.5 block text-xs font-medium text-slate-600"
             >
               Facebook Token
             </label>
@@ -1594,7 +1820,7 @@ export function ExtraCreatorSuite({ googleApiKey, voiceProfile = null }: ExtraCr
           <div>
             <label
               htmlFor="multi-yt-token"
-              className="mb-1.5 block text-xs font-medium text-slate-400"
+              className="mb-1.5 block text-xs font-medium text-slate-600"
             >
               YouTube API Key / OAuth Token
             </label>
@@ -1611,7 +1837,7 @@ export function ExtraCreatorSuite({ googleApiKey, voiceProfile = null }: ExtraCr
           <div>
             <label
               htmlFor="multi-tt-token"
-              className="mb-1.5 block text-xs font-medium text-slate-400"
+              className="mb-1.5 block text-xs font-medium text-slate-600"
             >
               TikTok Token
             </label>
@@ -1647,12 +1873,12 @@ export function ExtraCreatorSuite({ googleApiKey, voiceProfile = null }: ExtraCr
                 key={res.platform}
                 className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-4 py-3 text-sm ${
                   res.ok
-                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200'
-                    : 'border-amber-500/40 bg-amber-500/10 text-amber-200'
+                    ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                    : 'border-amber-300 bg-amber-50 text-amber-900'
                 }`}
               >
                 <span className="flex items-center gap-2 font-medium">
-                  {res.ok && <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />}
+                  {res.ok && <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-700" aria-hidden="true" />}
                   <span>
                     <strong className="uppercase">{res.platform}:</strong> {res.message}
                   </span>

@@ -25,6 +25,12 @@ export default defineConfig(() => {
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
           }
+          for (const extraHtml of ['video-bazar.html', 'bottom-nav.html', 'publish.html']) {
+            const srcHtml = path.resolve(__dirname, extraHtml);
+            if (fs.existsSync(distDir) && fs.existsSync(srcHtml)) {
+              fs.copyFileSync(srcHtml, path.resolve(distDir, extraHtml));
+            }
+          }
         },
       },
     ],

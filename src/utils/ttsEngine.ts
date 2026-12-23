@@ -1,9 +1,11 @@
 import type {
   AnalyzedSentence,
   PlaybackEngineMode,
+  VoiceCharacterRole,
   VoiceGender,
   VoiceReferenceProfile,
 } from '../types/voice';
+import { getLanguageRegionOption } from './regionLanguageData';
 import { computeAudioEnvelope, sampleVoiceLevel } from './voiceEnvelope';
 
 export const API_KEY = 'PASTE_YOUR_KEY_HERE';
@@ -232,16 +234,20 @@ export async function synthesizeSentenceWithGemini(
   sentence: AnalyzedSentence,
   gender: VoiceGender,
   signal?: AbortSignal,
-  voiceProfile?: VoiceReferenceProfile | null
+  voiceProfile?: VoiceReferenceProfile | null,
+  voiceRole?: VoiceCharacterRole,
+  languageRegion?: string
 ): Promise<SynthesizedAudioResult> {
   const profileKey = voiceProfile ? voiceProfile.id : 'default';
+  const roleKey = voiceRole || gender;
+  const langKey = languageRegion || 'standard_bn';
   const speedBucket =
     sentence.effectiveSpeed < 0.88
       ? 'slow'
       : sentence.effectiveSpeed > 1.24
         ? 'fast'
         : 'natural';
-  const cacheKey = `${profileKey}::${gender}::${sentence.emotion.id}::${speedBucket}::${sentence.text}`;
+  const cacheKey = `${profileKey}::${roleKey}::${langKey}::${sentence.emotion.id}::${speedBucket}::${sentence.text}`;
   const cached = geminiAudioCache.get(cacheKey);
   if (cached && !cached.isFallback) return cached;
 
@@ -260,6 +266,8 @@ export async function synthesizeSentenceWithGemini(
           text: sentence.text,
           emotion: sentence.emotion.id,
           gender: voiceProfile ? voiceProfile.gender : gender,
+          voiceRole: roleKey,
+          languageRegion: langKey,
           speed: sentence.effectiveSpeed,
           voiceProfile: voiceProfile
             ? {
@@ -373,12 +381,24 @@ export function getVoicePlaybackTuning(
   sentence: AnalyzedSentence,
   gender: VoiceGender,
   isFallback: boolean,
-  voiceProfile?: VoiceReferenceProfile | null
+  voiceProfile?: VoiceReferenceProfile | null,
+  voiceRole?: VoiceCharacterRole
 ): { rate: number; detuneCents: number } {
   const baseRate = getGeminiPlaybackRate(sentence, voiceProfile);
   if (!isFallback) {
-    // Zero artificial pitch-detune on flagship human voices
+    if (voiceRole === 'child') {
+      return { rate: Math.min(1.12, baseRate * 1.03), detuneCents: 180 };
+    }
+    if (voiceRole === 'elder') {
+      return { rate: Math.max(0.9, baseRate * 0.96), detuneCents: -110 };
+    }
     return { rate: baseRate, detuneCents: 0 };
+  }
+  if (voiceRole === 'child') {
+    return { rate: Math.min(1.16, baseRate * 1.05), detuneCents: 260 };
+  }
+  if (voiceRole === 'elder') {
+    return { rate: Math.max(0.88, baseRate * 0.94), detuneCents: -160 };
   }
   if (gender === 'male') {
     return {
@@ -598,7 +618,9 @@ class VoicePlaybackController {
     gender: VoiceGender,
     userApiKey: string,
     callbacks: PlaybackCallbacks,
-    voiceProfile?: VoiceReferenceProfile | null
+    voiceProfile?: VoiceReferenceProfile | null,
+    voiceRole?: VoiceCharacterRole,
+    languageRegion?: string
   ): Promise<void> {
     this.stop();
     dispatchStopExtraPlayer();
@@ -678,7 +700,9 @@ class VoicePlaybackController {
           sentences[idx],
           effectiveGender,
           activeSignal,
-          voiceProfile
+          voiceProfile,
+          voiceRole,
+          languageRegion
         )
           .then((data): PrefetchBox => ({ ok: true, data }))
           .catch((error): PrefetchBox => ({
@@ -722,7 +746,8 @@ class VoicePlaybackController {
           sentence,
           effectiveGender,
           audioResult.isFallback,
-          voiceProfile
+          voiceProfile,
+          voiceRole
         );
 
         await this.playAudioBytes(
@@ -770,16 +795,22 @@ class VoicePlaybackController {
       return;
     }
 
+    const regionOpt = getLanguageRegionOption(languageRegion);
+    const langPrefix = regionOpt.bcp47.split('-')[0].toLowerCase();
     const voices = window.speechSynthesis.getVoices();
-    const hasBnVoice = voices.some((v) => v.lang.toLowerCase().startsWith('bn'));
-    if (!hasBnVoice) {
+    const hasLangVoice = voices.some((v) => v.lang.toLowerCase().startsWith(langPrefix));
+    if (!hasLangVoice) {
       callbacks.onError('ভয়েস চালু করতে উপরে "চালাও / PLAY" বাটনে ১ বার ক্লিক করুন।');
       callbacks.onFinish();
       return;
     }
 
     callbacks.onStart('browser');
-    const { voice, genderPitchShift } = selectBrowserBanglaVoice(voices, gender);
+    const langVoice = voices.find((v) => v.lang.toLowerCase().startsWith(langPrefix)) || null;
+    const { voice: bnVoice, genderPitchShift } = selectBrowserBanglaVoice(voices, gender);
+    const resolvedBrowserVoice = langPrefix === 'bn' ? bnVoice : langVoice;
+    const rolePitchShift =
+      voiceRole === 'child' ? 0.32 : voiceRole === 'elder' ? -0.22 : genderPitchShift;
 
     for (let i = 0; i < sentences.length; i++) {
       const sentence = sentences[i];
@@ -788,7 +819,14 @@ class VoicePlaybackController {
       callbacks.onAudioProgress?.(sentence.index, 0);
 
       try {
-        await this.speakWithBrowser(sentence, voice, genderPitchShift, currentSession, callbacks);
+        await this.speakWithBrowser(
+          sentence,
+          resolvedBrowserVoice,
+          rolePitchShift,
+          currentSession,
+          callbacks,
+          regionOpt.bcp47
+        );
         if (i < sentences.length - 1) {
           const ok = await this.waitInterSentenceGap(300, currentSession);
           if (!ok) return;
@@ -987,7 +1025,8 @@ class VoicePlaybackController {
     voice: SpeechSynthesisVoice | null,
     genderPitchShift: number,
     session: number,
-    callbacks?: PlaybackCallbacks
+    callbacks?: PlaybackCallbacks,
+    langCode = 'bn-BD'
   ): Promise<void> {
     return new Promise((resolve, reject) => {
       if (session !== this.sessionId) {
@@ -997,7 +1036,7 @@ class VoicePlaybackController {
 
       this.clearProgressTimer();
       const utterance = new SpeechSynthesisUtterance(sentence.text);
-      utterance.lang = 'bn-BD';
+      utterance.lang = langCode;
       if (voice) utterance.voice = voice;
 
       utterance.rate = Math.max(0.5, Math.min(2.0, sentence.effectiveSpeed));
@@ -1097,7 +1136,9 @@ class VoicePlaybackController {
     sentences: AnalyzedSentence[],
     gender: VoiceGender,
     userApiKey: string,
-    voiceProfile?: VoiceReferenceProfile | null
+    voiceProfile?: VoiceReferenceProfile | null,
+    voiceRole?: VoiceCharacterRole,
+    languageRegion?: string
   ): Promise<{ ok: boolean; message: string }> {
     if (!sentences.length) {
       return { ok: false, message: 'আগে টেক্সট বক্সে কিছু লিখুন।' };
@@ -1131,7 +1172,14 @@ class VoicePlaybackController {
     const chunks: SynthesizedAudioResult[] = [];
     for (const sentence of sentences) {
       chunks.push(
-        await synthesizeSentenceWithGemini(sentence, effectiveGender, undefined, voiceProfile)
+        await synthesizeSentenceWithGemini(
+          sentence,
+          effectiveGender,
+          undefined,
+          voiceProfile,
+          voiceRole,
+          languageRegion
+        )
       );
     }
 

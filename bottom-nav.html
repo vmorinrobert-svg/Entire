@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="bn">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Bottom Navigation — Entire Creator</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --emerald: #059669;
+        --emerald-dark: #047857;
+        --ink: #0f172a;
+        --ink-muted: #475569;
+        --border: #e2e8f0;
+      }
+
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+
+      html,
+      body {
+        font-family: 'Plus Jakarta Sans', 'Hind Siliguri', system-ui, -apple-system, sans-serif;
+        color: var(--ink);
+        background: #f7fbf9;
+      }
+
+      body.embed-mode {
+        background: transparent;
+        overflow: hidden;
+      }
+
+      .preview-shell {
+        max-width: 720px;
+        margin: 0 auto;
+        padding: 24px 16px 110px;
+      }
+
+      body.embed-mode .preview-shell {
+        display: none;
+      }
+
+      .preview-card {
+        background: #ffffff;
+        border: 1px solid var(--border);
+        border-radius: 20px;
+        padding: 24px;
+      }
+
+      .preview-title {
+        font-size: 22px;
+        font-weight: 800;
+        margin-bottom: 8px;
+      }
+
+      .preview-desc {
+        font-size: 14px;
+        color: var(--ink-muted);
+        margin-bottom: 18px;
+      }
+
+      .preview-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+      }
+
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 44px;
+        padding: 0 16px;
+        border-radius: 12px;
+        font-size: 14px;
+        font-weight: 700;
+        text-decoration: none;
+        background: var(--emerald);
+        color: #ffffff;
+      }
+
+      .ec-bottom-nav {
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        z-index: 999;
+        background: rgba(255, 255, 255, 0.96);
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
+        border-top: 1px solid var(--border);
+        padding-bottom: env(safe-area-inset-bottom, 0px);
+      }
+
+      .ec-bottom-nav-inner {
+        max-width: 680px;
+        margin: 0 auto;
+        height: 64px;
+        display: grid;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        align-items: center;
+        padding: 0 6px;
+      }
+
+      .ec-nav-item {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 2px;
+        min-height: 48px;
+        border-radius: 12px;
+        text-decoration: none;
+        color: var(--ink-muted);
+        font-size: 11px;
+        font-weight: 600;
+      }
+
+      .ec-nav-item.is-active {
+        color: var(--emerald-dark);
+        font-weight: 700;
+      }
+
+      .ec-nav-item svg {
+        width: 21px;
+        height: 21px;
+        stroke-width: 2;
+      }
+
+      .ec-create-circle {
+        margin-top: -16px;
+        width: 46px;
+        height: 46px;
+        border-radius: 999px;
+        background: linear-gradient(135deg, #10b981, #047857);
+        color: #ffffff;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        box-shadow: 0 6px 16px -3px rgba(5, 150, 105, 0.55);
+        border: 4px solid #ffffff;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="preview-shell">
+      <section class="preview-card">
+        <h1 class="preview-title">৫ বাটনের ফিক্সড বটম নেভিগেশন</h1>
+        <p class="preview-desc">
+          Home, Bazar, + Create, Competition এবং Profile — সব পেজে ফিক্সড সবুজ বটম নেভিগেশন বার।
+        </p>
+        <div class="preview-actions">
+          <a class="btn" href="/" target="_top">অ্যাপের মূল হোমপেজ খুলুন</a>
+        </div>
+      </section>
+    </main>
+
+    <nav class="ec-bottom-nav" aria-label="Bottom Navigation">
+      <div class="ec-bottom-nav-inner">
+        <a class="ec-nav-item" data-tab="home" href="/" target="_top">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h4.5v-5.5a1 1 0 0 1 1-1h1a1 1 0 0 1 1 1V21H18a1 1 0 0 0 1-1V9.5"/></svg>
+          <span>হোম</span>
+        </a>
+        <a class="ec-nav-item" data-tab="bazar" href="/?screen=bazar" target="_top">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>
+          <span>বাজার</span>
+        </a>
+        <a class="ec-nav-item" data-tab="create" href="/?screen=publish" target="_top">
+          <span class="ec-create-circle">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+          </span>
+          <span>তৈরি করুন</span>
+        </a>
+        <a class="ec-nav-item" data-tab="competition" href="/?screen=competition" target="_top">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"/></svg>
+          <span>প্রতিযোগিতা</span>
+        </a>
+        <a class="ec-nav-item" data-tab="profile" href="/?screen=profile" target="_top">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M20 21a8 8 0 0 0-16 0"/></svg>
+          <span>প্রোফাইল</span>
+        </a>
+      </div>
+    </nav>
+
+    <script>
+      (function () {
+        var params = new URLSearchParams(window.location.search);
+        if (params.get('embed') === '1') {
+          document.body.classList.add('embed-mode');
+        }
+        var active = (params.get('active') || 'home').toLowerCase();
+        document.querySelectorAll('.ec-nav-item').forEach(function (el) {
+          if (el.getAttribute('data-tab') === active) {
+            el.classList.add('is-active');
+          }
+        });
+      })();
+    </script>
+  </body>
+</html>

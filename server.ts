@@ -50,10 +50,415 @@ const EMOTION_STYLES: Record<string, string> = {
 
 const ALLOWED_VOICES = new Set(['Puck', 'Charon', 'Kore', 'Fenrir', 'Zephyr']);
 
-function selectBanglaStudioVoice(gender: 'male' | 'female', _emotion?: string): string {
-  // Always lock one consistent studio voice actor per gender so the narrator never swaps voices mid-video when emotion changes.
+const VOICE_ROLE_MAP: Record<string, { voice: string; persona: string }> = {
+  male: {
+    voice: 'Charon',
+    persona: 'Warm, grounded adult Bangladeshi male storyteller voice.',
+  },
+  female: {
+    voice: 'Kore',
+    persona: 'Clear, expressive, compassionate adult Bangladeshi female storyteller voice.',
+  },
+  child: {
+    voice: 'Zephyr',
+    persona: 'Bright, cheerful, innocent young 8-year-old child voice with playful high energy and light youthful timbre.',
+  },
+  elder: {
+    voice: 'Fenrir',
+    persona: 'Wise, deeply resonant 68-year-old Bangladeshi grandfather/elder storyteller voice with warm seasoned authority and thoughtful pauses.',
+  },
+};
+
+const REGION_LANGUAGE_SERVER_MAP: Record<
+  string,
+  { bcp47: string; ttsHint: string; scriptPrompt: string; fallbackCode: string }
+> = {
+  standard_bn: {
+    bcp47: 'bn-BD',
+    ttsHint: 'Authentic modern Dhaka standard Bangladeshi Bengali pronunciation.',
+    scriptPrompt: 'Natural conversational standard Dhaka Bangladeshi Bangla.',
+    fallbackCode: 'bn',
+  },
+  pabna: {
+    bcp47: 'bn-BD',
+    ttsHint: 'Warm North-Bengal Pabna Bangladeshi dialect cadence and local flavor.',
+    scriptPrompt: 'Authentic Pabna Bangladeshi regional dialect with natural spoken dialogue.',
+    fallbackCode: 'bn',
+  },
+  dhakaiya: {
+    bcp47: 'bn-BD',
+    ttsHint: 'Energetic Old Dhaka (Dhakaiya Kutti) expressive Bangladeshi pronunciation.',
+    scriptPrompt: 'Authentic lively Old Dhaka Dhakaiya colloquial Bengali dialect.',
+    fallbackCode: 'bn',
+  },
+  chittagong: {
+    bcp47: 'bn-BD',
+    ttsHint: 'Authentic Chattogram (Chatgaiya) Bangladeshi dialect rhythm.',
+    scriptPrompt: 'Authentic Chattogram Chatgaiya colloquial dialect flavored Bangla.',
+    fallbackCode: 'bn',
+  },
+  sylhet: {
+    bcp47: 'bn-BD',
+    ttsHint: 'Melodic Sylheti Bangladeshi dialect accent and friendly cadence.',
+    scriptPrompt: 'Authentic Sylheti Bangladeshi dialect with local expressions (আফনে, কিতা, ভালা).',
+    fallbackCode: 'bn',
+  },
+  barisal: {
+    bcp47: 'bn-BD',
+    ttsHint: 'Warm southern Barishal riverland Bangladeshi Bengali rhythm.',
+    scriptPrompt: 'Authentic Barishal Bangladeshi dialect flavored storytelling.',
+    fallbackCode: 'bn',
+  },
+  khulna: {
+    bcp47: 'bn-BD',
+    ttsHint: 'Natural warm Khulna southwestern Bangladeshi Bengali pronunciation.',
+    scriptPrompt: 'Authentic Khulna southwestern Bangladeshi Bengali dialect.',
+    fallbackCode: 'bn',
+  },
+  rangpur: {
+    bcp47: 'bn-BD',
+    ttsHint: 'Earthy northern Rangpuri Bangladeshi dialect cadence.',
+    scriptPrompt: 'Authentic northern Rangpuri dialect flavored storytelling (মুই, মোর, বাহে).',
+    fallbackCode: 'bn',
+  },
+  mymensingh: {
+    bcp47: 'bn-BD',
+    ttsHint: 'Folksy warm Mymensingh Bangladeshi Bengali dialect.',
+    scriptPrompt: 'Authentic warm Mymensingh Bangladeshi dialect flavored storytelling.',
+    fallbackCode: 'bn',
+  },
+  en: {
+    bcp47: 'en-US',
+    ttsHint: 'Clear, engaging international English narrator.',
+    scriptPrompt: 'Natural conversational English storytelling (keep script text in English).',
+    fallbackCode: 'en',
+  },
+  ar: {
+    bcp47: 'ar-SA',
+    ttsHint: 'Clear warm Arabic narrator.',
+    scriptPrompt: 'Expressive natural Arabic storytelling (write script text in Arabic).',
+    fallbackCode: 'ar',
+  },
+  hi: {
+    bcp47: 'hi-IN',
+    ttsHint: 'Natural conversational Hindi narrator.',
+    scriptPrompt: 'Engaging spoken Indian Hindi storytelling (write script in Hindi Devanagari).',
+    fallbackCode: 'hi',
+  },
+  ur: {
+    bcp47: 'ur-PK',
+    ttsHint: 'Warm poetic spoken Urdu narrator.',
+    scriptPrompt: 'Engaging spoken Urdu storytelling (write script in Urdu).',
+    fallbackCode: 'ur',
+  },
+  ms: {
+    bcp47: 'ms-MY',
+    ttsHint: 'Natural conversational Bahasa Melayu narrator.',
+    scriptPrompt: 'Engaging Bahasa Melayu spoken storytelling (write script in Malay).',
+    fallbackCode: 'ms',
+  },
+  ko: {
+    bcp47: 'ko-KR',
+    ttsHint: 'Natural engaging Korean narrator.',
+    scriptPrompt: 'Engaging Korean spoken storytelling (write script in Korean Hangul).',
+    fallbackCode: 'ko',
+  },
+  ja: {
+    bcp47: 'ja-JP',
+    ttsHint: 'Expressive warm Japanese storyteller.',
+    scriptPrompt: 'Engaging Japanese spoken storytelling (write script in Japanese).',
+    fallbackCode: 'ja',
+  },
+  it: {
+    bcp47: 'it-IT',
+    ttsHint: 'Warm natural Italian storyteller.',
+    scriptPrompt: 'Engaging Italian spoken storytelling (write script in Italian).',
+    fallbackCode: 'it',
+  },
+  fr: {
+    bcp47: 'fr-FR',
+    ttsHint: 'Cinematic warm French storyteller.',
+    scriptPrompt: 'Engaging French spoken storytelling (write script in French).',
+    fallbackCode: 'fr',
+  },
+  de: {
+    bcp47: 'de-DE',
+    ttsHint: 'Clear natural German storyteller.',
+    scriptPrompt: 'Engaging German spoken storytelling (write script in German).',
+    fallbackCode: 'de',
+  },
+  es: {
+    bcp47: 'es-ES',
+    ttsHint: 'Warm lively Spanish storyteller.',
+    scriptPrompt: 'Engaging Spanish spoken storytelling (write script in Spanish).',
+    fallbackCode: 'es',
+  },
+  pt: {
+    bcp47: 'pt-BR',
+    ttsHint: 'Warm Brazilian Portuguese narrator.',
+    scriptPrompt: 'Engaging Portuguese spoken storytelling (write script in Portuguese).',
+    fallbackCode: 'pt',
+  },
+  tr: {
+    bcp47: 'tr-TR',
+    ttsHint: 'Dramatic heartfelt Turkish narrator.',
+    scriptPrompt: 'Engaging Turkish spoken storytelling (write script in Turkish).',
+    fallbackCode: 'tr',
+  },
+  id: {
+    bcp47: 'id-ID',
+    ttsHint: 'Warm conversational Indonesian narrator.',
+    scriptPrompt: 'Engaging Indonesian spoken storytelling (write script in Indonesian).',
+    fallbackCode: 'id',
+  },
+};
+
+function selectBanglaStudioVoice(gender: 'male' | 'female', voiceRole?: string): string {
+  if (voiceRole && VOICE_ROLE_MAP[voiceRole]) {
+    return VOICE_ROLE_MAP[voiceRole].voice;
+  }
   if (gender === 'female') return 'Kore';
   return 'Charon';
+}
+
+const PERSISTENT_DATA_DIR = path.resolve(__dirname, '.data');
+const SCHEDULED_VIDEOS_DIR = path.join(PERSISTENT_DATA_DIR, 'scheduled-videos');
+const MEDIA_UPLOAD_DIR = path.join(PERSISTENT_DATA_DIR, 'media');
+const STUDIO_STORE_FILE = path.join(PERSISTENT_DATA_DIR, 'entire-studio-store.json');
+
+export interface BazarCommentItem {
+  id: string;
+  author: string;
+  text: string;
+  createdAt: string;
+}
+
+export interface BazarVideoItem {
+  id: string;
+  title: string;
+  category: string;
+  description: string;
+  accessType: 'free' | 'paid';
+  priceBdt: number;
+  creatorShareBdt: number;
+  platformFeeBdt: number;
+  creatorName: string;
+  creatorHandle: string;
+  creatorAvatarUrl?: string;
+  videoUrl: string;
+  thumbnailUrl?: string;
+  durationLabel?: string;
+  publicListing: boolean;
+  allowComments: boolean;
+  publishTrxId?: string;
+  likes: number;
+  saves: number;
+  shares: number;
+  views: number;
+  comments: BazarCommentItem[];
+  buyers: Array<{
+    buyerName: string;
+    buyerPhone: string;
+    trxId: string;
+    amountBdt: number;
+    boughtAt: string;
+  }>;
+  createdAt: string;
+}
+
+export interface CompetitionEntryItem {
+  id: string;
+  title: string;
+  creatorName: string;
+  creatorHandle: string;
+  videoUrl: string;
+  thumbnailUrl?: string;
+  durationLabel: string;
+  views: number;
+  votes: number;
+  createdAt: string;
+}
+
+export interface CreatorProfileState {
+  name: string;
+  phone: string;
+  handle: string;
+  avatarUrl: string;
+  isPro: boolean;
+  balanceBdt: number;
+  todayEarningsBdt: number;
+  todayEarningsDate: string;
+  referralCount: number;
+  bkashNumber: string;
+  notifications: Array<{
+    id: string;
+    text: string;
+    createdAt: string;
+    read: boolean;
+  }>;
+  withdrawals: Array<{
+    id: string;
+    method: 'bKash' | 'নগদ' | 'ব্যাংক';
+    accountNumber: string;
+    amountBdt: number;
+    status: 'pending' | 'completed';
+    createdAt: string;
+  }>;
+}
+
+interface StudioPersistentStore {
+  analytics: {
+    daily: Record<string, { videosCreated: number; downloads: number }>;
+    totalVideosCreated: number;
+    totalDownloads: number;
+    recentVideos: Array<{
+      id: string;
+      title: string;
+      category: string;
+      downloads: number;
+      views: number;
+      createdAt: string;
+    }>;
+  };
+  scheduledPosts: Array<{
+    id: string;
+    title: string;
+    description: string;
+    hashtags: string;
+    aspectRatio: '9:16' | '16:9';
+    extension: string;
+    videoPath: string;
+    platforms: { facebook: boolean; youtube: boolean; tiktok: boolean };
+    tokens: { facebookToken?: string; youtubeToken?: string; tiktokToken?: string };
+    publishAtIso: string;
+    status: 'pending' | 'posted' | 'failed';
+    resultSummary?: string;
+    createdAt: string;
+  }>;
+  clientOrders: Array<{
+    id: string;
+    customerName: string;
+    phone: string;
+    shopName: string;
+    category: string;
+    brief: string;
+    amountBdt: number;
+    bKashTrxId: string;
+    status: 'pending' | 'in_progress' | 'delivered';
+    deliveryVideoUrl?: string;
+    deliveryNote?: string;
+    createdAt: string;
+  }>;
+  bazarItems: BazarVideoItem[];
+  competitionEntries: CompetitionEntryItem[];
+  competitionEndsAtIso: string;
+  profile: CreatorProfileState;
+}
+
+function getTodayDateKey(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function getDefaultCompetitionEndIso(): string {
+  const twoDaysFourteenHours = ((2 * 24 + 14) * 60 + 32) * 60 * 1000 + 10 * 1000;
+  return new Date(Date.now() + twoDaysFourteenHours).toISOString();
+}
+
+function createDefaultProfile(): CreatorProfileState {
+  return {
+    name: 'ক্রিয়েটর অ্যাকাউন্ট',
+    phone: '',
+    handle: 'creator',
+    avatarUrl: '',
+    isPro: false,
+    balanceBdt: 0,
+    todayEarningsBdt: 0,
+    todayEarningsDate: getTodayDateKey(),
+    referralCount: 0,
+    bkashNumber: '',
+    notifications: [],
+    withdrawals: [],
+  };
+}
+
+function ensureStoreDirs(): void {
+  try {
+    fs.mkdirSync(PERSISTENT_DATA_DIR, { recursive: true });
+    fs.mkdirSync(SCHEDULED_VIDEOS_DIR, { recursive: true });
+    fs.mkdirSync(MEDIA_UPLOAD_DIR, { recursive: true });
+  } catch {
+    // ignore
+  }
+}
+
+function readStudioStore(): StudioPersistentStore {
+  ensureStoreDirs();
+  const emptyStore: StudioPersistentStore = {
+    analytics: {
+      daily: {},
+      totalVideosCreated: 0,
+      totalDownloads: 0,
+      recentVideos: [],
+    },
+    scheduledPosts: [],
+    clientOrders: [],
+    bazarItems: [],
+    competitionEntries: [],
+    competitionEndsAtIso: getDefaultCompetitionEndIso(),
+    profile: createDefaultProfile(),
+  };
+  try {
+    if (!fs.existsSync(STUDIO_STORE_FILE)) return emptyStore;
+    const raw = fs.readFileSync(STUDIO_STORE_FILE, 'utf-8');
+    const parsed = JSON.parse(raw) as Partial<StudioPersistentStore>;
+    const baseProfile = createDefaultProfile();
+    const rawProfile: Partial<CreatorProfileState> = parsed.profile || {};
+    const todayKey = getTodayDateKey();
+    const savedTodayDate =
+      typeof rawProfile.todayEarningsDate === 'string' ? rawProfile.todayEarningsDate : todayKey;
+    return {
+      analytics: {
+        daily: parsed.analytics?.daily || {},
+        totalVideosCreated: Number(parsed.analytics?.totalVideosCreated || 0),
+        totalDownloads: Number(parsed.analytics?.totalDownloads || 0),
+        recentVideos: Array.isArray(parsed.analytics?.recentVideos)
+          ? parsed.analytics!.recentVideos
+          : [],
+      },
+      scheduledPosts: Array.isArray(parsed.scheduledPosts) ? parsed.scheduledPosts : [],
+      clientOrders: Array.isArray(parsed.clientOrders) ? parsed.clientOrders : [],
+      bazarItems: Array.isArray(parsed.bazarItems) ? parsed.bazarItems : [],
+      competitionEntries: Array.isArray(parsed.competitionEntries)
+        ? parsed.competitionEntries
+        : [],
+      competitionEndsAtIso:
+        typeof parsed.competitionEndsAtIso === 'string' && parsed.competitionEndsAtIso
+          ? parsed.competitionEndsAtIso
+          : emptyStore.competitionEndsAtIso,
+      profile: {
+        ...baseProfile,
+        ...rawProfile,
+        balanceBdt: Number(rawProfile.balanceBdt || 0),
+        todayEarningsBdt:
+          savedTodayDate === todayKey ? Number(rawProfile.todayEarningsBdt || 0) : 0,
+        todayEarningsDate: todayKey,
+        referralCount: Number(rawProfile.referralCount || 0),
+        notifications: Array.isArray(rawProfile.notifications) ? rawProfile.notifications : [],
+        withdrawals: Array.isArray(rawProfile.withdrawals) ? rawProfile.withdrawals : [],
+      },
+    };
+  } catch {
+    return emptyStore;
+  }
+}
+
+function writeStudioStore(store: StudioPersistentStore): void {
+  ensureStoreDirs();
+  try {
+    fs.writeFileSync(STUDIO_STORE_FILE, JSON.stringify(store, null, 2), 'utf-8');
+  } catch {
+    // ignore disk write issues
+  }
 }
 
 function humanizeBanglaForGeminiTts(text: string, emotion: string): string {
@@ -447,7 +852,7 @@ function splitTextIntoTtsChunks(text: string, maxLen = 165): string[] {
   return chunks;
 }
 
-async function synthesizeFallbackBanglaMp3(text: string): Promise<Buffer> {
+async function synthesizeFallbackBanglaMp3(text: string, langCode = 'bn'): Promise<Buffer> {
   const chunks = splitTextIntoTtsChunks(text, 165);
   if (chunks.length === 0) {
     throw new Error('ভয়েস তৈরির জন্য টেক্সট পাওয়া যায়নি।');
@@ -455,9 +860,9 @@ async function synthesizeFallbackBanglaMp3(text: string): Promise<Buffer> {
 
   const audioBuffers: Buffer[] = [];
   for (const chunk of chunks) {
-    const url = `https://translate.googleapis.com/translate_tts?ie=UTF-8&client=tw-ob&tl=bn&q=${encodeURIComponent(
-      chunk
-    )}`;
+    const url = `https://translate.googleapis.com/translate_tts?ie=UTF-8&client=tw-ob&tl=${encodeURIComponent(
+      langCode || 'bn'
+    )}&q=${encodeURIComponent(chunk)}`;
     const response = await fetch(url, {
       signal: AbortSignal.timeout(6000),
       headers: {
@@ -819,7 +1224,7 @@ export function registerEntireCreatorApi(app: express.Express): void {
   // Allow cross-origin API calls & embedding inside external Admin Panels / Service Sites
   app.use((req, res, next) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, DELETE, OPTIONS');
     res.setHeader(
       'Access-Control-Allow-Headers',
       'Content-Type, Authorization, X-Requested-With'
@@ -833,6 +1238,48 @@ export function registerEntireCreatorApi(app: express.Express): void {
     next();
   });
 
+  // Raw media upload (real videos, thumbnails, avatars) stored safely on disk
+  app.post(
+    '/api/media/upload',
+    express.raw({ type: '*/*', limit: '200mb' }),
+    (req, res) => {
+      ensureStoreDirs();
+      const rawBody = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+      if (rawBody.length === 0) {
+        res.status(400).json({ error: 'ফাইল খালি পাওয়া গেছে।' });
+        return;
+      }
+      const rawNameHeader = String(req.headers['x-filename'] || 'media.bin');
+      const extMatch = path.extname(rawNameHeader).toLowerCase().replace(/[^a-z0-9.]/g, '');
+      const allowedExt = new Set(['.mp4', '.webm', '.mov', '.jpg', '.jpeg', '.png', '.webp']);
+      const safeExt = allowedExt.has(extMatch) ? extMatch : '.mp4';
+      const safeFilename = `ec-${Date.now()}-${crypto.randomBytes(4).toString('hex')}${safeExt}`;
+      const targetPath = path.join(MEDIA_UPLOAD_DIR, safeFilename);
+      fs.writeFileSync(targetPath, rawBody);
+      res.json({
+        ok: true,
+        url: `/media/${safeFilename}`,
+        filename: safeFilename,
+        bytes: rawBody.length,
+      });
+    }
+  );
+
+  // Serve persisted user media safely (strict basename check prevents traversal)
+  app.get('/media/:filename', (req, res) => {
+    const safeName = path.basename(req.params.filename || '');
+    if (!/^[a-zA-Z0-9._-]+$/.test(safeName)) {
+      res.status(400).end();
+      return;
+    }
+    const filePath = path.join(MEDIA_UPLOAD_DIR, safeName);
+    if (!fs.existsSync(filePath)) {
+      res.status(404).end();
+      return;
+    }
+    res.sendFile(filePath);
+  });
+
   app.use(express.json({ limit: '16mb' }));
 
   // Health & Keep-Awake endpoint for Koyeb, Render, UptimeRobot, and Cloudflare
@@ -843,6 +1290,354 @@ export function registerEntireCreatorApi(app: express.Express): void {
       awake: true,
       timestamp: new Date().toISOString(),
     });
+  });
+
+  // Real Unified App State (Video Bazar + Competition + Creator Profile, zero fake demo data)
+  app.get('/api/app-state', (_req, res) => {
+    const store = readStudioStore();
+    res.json({
+      bazarItems: store.bazarItems,
+      competitionEntries: store.competitionEntries,
+      competitionEndsAtIso: store.competitionEndsAtIso,
+      profile: store.profile,
+    });
+  });
+
+  // Publish Video / Template to Video Bazar (with real 67% creator / 33% platform split)
+  app.post('/api/bazar/publish', (req, res) => {
+    const title = typeof req.body?.title === 'string' ? req.body.title.trim().slice(0, 100) : '';
+    const category =
+      typeof req.body?.category === 'string' && req.body.category.trim()
+        ? req.body.category.trim()
+        : 'টেমপ্লেট';
+    const description =
+      typeof req.body?.description === 'string' ? req.body.description.trim().slice(0, 500) : '';
+    const accessType: 'free' | 'paid' = req.body?.accessType === 'paid' ? 'paid' : 'free';
+    const priceBdt =
+      accessType === 'paid' ? Math.max(1, Math.round(Number(req.body?.priceBdt || 0) * 100) / 100) : 0;
+    const videoUrl = typeof req.body?.videoUrl === 'string' ? req.body.videoUrl.trim() : '';
+    const thumbnailUrl =
+      typeof req.body?.thumbnailUrl === 'string' ? req.body.thumbnailUrl.trim() : '';
+    const durationLabel =
+      typeof req.body?.durationLabel === 'string' ? req.body.durationLabel.trim() : '';
+    const publicListing = req.body?.publicListing !== false;
+    const allowComments = req.body?.allowComments !== false;
+    const publishTrxId =
+      typeof req.body?.publishTrxId === 'string' ? req.body.publishTrxId.trim().toUpperCase() : '';
+
+    if (!title) {
+      res.status(400).json({ error: 'ভিডিওর টাইটেল লিখুন।' });
+      return;
+    }
+    if (!videoUrl) {
+      res.status(400).json({ error: 'অনুগ্রহ করে একটি ভিডিও ফাইল আপলোড বা যুক্ত করুন।' });
+      return;
+    }
+    if (accessType === 'paid' && priceBdt < 1) {
+      res.status(400).json({ error: 'পেইড ভিডিওর সঠিক দাম (৳) লিখুন।' });
+      return;
+    }
+    if (accessType === 'paid' && publishTrxId.length < 4) {
+      res.status(400).json({ error: 'পেইড ভিডিও পাবলিশ করতে সঠিক bKash TrxID দিন।' });
+      return;
+    }
+
+    const store = readStudioStore();
+    const creatorShareBdt = Math.round(priceBdt * 0.67 * 100) / 100;
+    const platformFeeBdt = Math.round(priceBdt * 0.33 * 100) / 100;
+
+    const newItem: BazarVideoItem = {
+      id: `bz-${Date.now()}`,
+      title,
+      category,
+      description,
+      accessType,
+      priceBdt,
+      creatorShareBdt,
+      platformFeeBdt,
+      creatorName: store.profile.name || 'ক্রিয়েটর',
+      creatorHandle: store.profile.handle || 'creator',
+      creatorAvatarUrl: store.profile.avatarUrl || '',
+      videoUrl,
+      thumbnailUrl,
+      durationLabel,
+      publicListing,
+      allowComments,
+      publishTrxId: publishTrxId || undefined,
+      likes: 0,
+      saves: 0,
+      shares: 0,
+      views: 0,
+      comments: [],
+      buyers: [],
+      createdAt: new Date().toISOString(),
+    };
+
+    store.bazarItems.unshift(newItem);
+    store.profile.notifications.unshift({
+      id: `notif-${Date.now()}`,
+      text: `"${title}" ভিডিও বাজারে সফলভাবে পাবলিশ হয়েছে।`,
+      createdAt: new Date().toISOString(),
+      read: false,
+    });
+    store.profile.notifications = store.profile.notifications.slice(0, 30);
+    writeStudioStore(store);
+
+    res.json({ ok: true, item: newItem, profile: store.profile });
+  });
+
+  // Video Bazar Real Interactions (like, save, share, view, comment)
+  app.post('/api/bazar/interact', (req, res) => {
+    const id = typeof req.body?.id === 'string' ? req.body.id : '';
+    const action = typeof req.body?.action === 'string' ? req.body.action : '';
+    const delta = req.body?.delta === -1 ? -1 : 1;
+
+    const store = readStudioStore();
+    const item = store.bazarItems.find((v) => v.id === id);
+    if (!item) {
+      res.status(404).json({ error: 'ভিডিও খুঁজে পাওয়া যায়নি।' });
+      return;
+    }
+
+    if (action === 'like') {
+      item.likes = Math.max(0, item.likes + delta);
+    } else if (action === 'save') {
+      item.saves = Math.max(0, item.saves + delta);
+    } else if (action === 'share') {
+      item.shares = Math.max(0, item.shares + 1);
+    } else if (action === 'view') {
+      item.views = Math.max(0, item.views + 1);
+    } else if (action === 'comment') {
+      if (!item.allowComments) {
+        res.status(403).json({ error: 'এই ভিডিওতে কমেন্ট বন্ধ রাখা হয়েছে।' });
+        return;
+      }
+      const author =
+        typeof req.body?.author === 'string' && req.body.author.trim()
+          ? req.body.author.trim().slice(0, 60)
+          : store.profile.name || 'দর্শক';
+      const text = typeof req.body?.text === 'string' ? req.body.text.trim().slice(0, 400) : '';
+      if (!text) {
+        res.status(400).json({ error: 'কমেন্ট লিখুন।' });
+        return;
+      }
+      item.comments.unshift({
+        id: `cmt-${Date.now()}`,
+        author,
+        text,
+        createdAt: new Date().toISOString(),
+      });
+    } else {
+      res.status(400).json({ error: 'অবৈধ অ্যাকশন।' });
+      return;
+    }
+
+    writeStudioStore(store);
+    res.json({ ok: true, item });
+  });
+
+  // Buy Template / Video with bKash (unlocks item + credits 67% creator share)
+  app.post('/api/bazar/buy', (req, res) => {
+    const id = typeof req.body?.id === 'string' ? req.body.id : '';
+    const buyerName =
+      typeof req.body?.buyerName === 'string' ? req.body.buyerName.trim() : '';
+    const buyerPhone =
+      typeof req.body?.buyerPhone === 'string' ? req.body.buyerPhone.trim() : '';
+    const trxId =
+      typeof req.body?.trxId === 'string' ? req.body.trxId.trim().toUpperCase() : '';
+
+    if (!buyerName || buyerPhone.length < 11 || trxId.length < 4) {
+      res.status(400).json({ error: 'সঠিক নাম, ১১ সংখ্যার মোবাইল নম্বর এবং TrxID দিন।' });
+      return;
+    }
+
+    const store = readStudioStore();
+    const item = store.bazarItems.find((v) => v.id === id);
+    if (!item) {
+      res.status(404).json({ error: 'টেমপ্লেট পাওয়া যায়নি।' });
+      return;
+    }
+
+    item.buyers.unshift({
+      buyerName,
+      buyerPhone,
+      trxId,
+      amountBdt: item.priceBdt,
+      boughtAt: new Date().toISOString(),
+    });
+
+    const todayKey = getTodayDateKey();
+    if (store.profile.todayEarningsDate !== todayKey) {
+      store.profile.todayEarningsDate = todayKey;
+      store.profile.todayEarningsBdt = 0;
+    }
+    const earnAmount = item.creatorShareBdt > 0 ? item.creatorShareBdt : item.priceBdt;
+    store.profile.balanceBdt = Math.round((store.profile.balanceBdt + earnAmount) * 100) / 100;
+    store.profile.todayEarningsBdt =
+      Math.round((store.profile.todayEarningsBdt + earnAmount) * 100) / 100;
+
+    store.profile.notifications.unshift({
+      id: `notif-${Date.now()}`,
+      text: `"${item.title}" বিক্রি হয়েছে — আপনার আয়ে +৳${earnAmount} যুক্ত হয়েছে (TrxID: ${trxId})।`,
+      createdAt: new Date().toISOString(),
+      read: false,
+    });
+
+    writeStudioStore(store);
+    res.json({ ok: true, item, profile: store.profile });
+  });
+
+  // Competition: Submit Real Video Entry & Vote
+  app.post('/api/competition/enter', (req, res) => {
+    const title = typeof req.body?.title === 'string' ? req.body.title.trim().slice(0, 100) : '';
+    const videoUrl = typeof req.body?.videoUrl === 'string' ? req.body.videoUrl.trim() : '';
+    const thumbnailUrl =
+      typeof req.body?.thumbnailUrl === 'string' ? req.body.thumbnailUrl.trim() : '';
+    const durationLabel =
+      typeof req.body?.durationLabel === 'string' && req.body.durationLabel.trim()
+        ? req.body.durationLabel.trim()
+        : '0:45';
+
+    if (!title || !videoUrl) {
+      res.status(400).json({ error: 'ভিডিওর শিরোনাম এবং ভিডিও ফাইল যুক্ত করুন।' });
+      return;
+    }
+
+    const store = readStudioStore();
+    const entry: CompetitionEntryItem = {
+      id: `cmp-${Date.now()}`,
+      title,
+      creatorName: store.profile.name || 'ক্রিয়েটর',
+      creatorHandle: store.profile.handle || 'creator',
+      videoUrl,
+      thumbnailUrl,
+      durationLabel,
+      views: 1,
+      votes: 0,
+      createdAt: new Date().toISOString(),
+    };
+
+    store.competitionEntries.unshift(entry);
+    store.profile.notifications.unshift({
+      id: `notif-${Date.now()}`,
+      text: `"${title}" প্রতিযোগিতায় সফলভাবে জমা দেওয়া হয়েছে!`,
+      createdAt: new Date().toISOString(),
+      read: false,
+    });
+    writeStudioStore(store);
+    res.json({ ok: true, entry, competitionEntries: store.competitionEntries });
+  });
+
+  app.post('/api/competition/vote', (req, res) => {
+    const id = typeof req.body?.id === 'string' ? req.body.id : '';
+    const store = readStudioStore();
+    const entry = store.competitionEntries.find((e) => e.id === id);
+    if (!entry) {
+      res.status(404).json({ error: 'প্রতিযোগিতার ভিডিও পাওয়া যায়নি।' });
+      return;
+    }
+    entry.votes += 1;
+    entry.views += 1;
+    writeStudioStore(store);
+    res.json({ ok: true, entry, competitionEntries: store.competitionEntries });
+  });
+
+  // Profile update, referral bonus, notifications & bKash/Nagad/Bank Withdrawal
+  app.patch('/api/profile', (req, res) => {
+    const store = readStudioStore();
+    if (typeof req.body?.name === 'string' && req.body.name.trim()) {
+      store.profile.name = req.body.name.trim().slice(0, 60);
+    }
+    if (typeof req.body?.phone === 'string') {
+      store.profile.phone = req.body.phone.trim().slice(0, 24);
+    }
+    if (typeof req.body?.handle === 'string' && req.body.handle.trim()) {
+      store.profile.handle = req.body.handle
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9._-]/g, '');
+    }
+    if (typeof req.body?.avatarUrl === 'string') {
+      store.profile.avatarUrl = req.body.avatarUrl.trim();
+    }
+    if (typeof req.body?.bkashNumber === 'string') {
+      store.profile.bkashNumber = req.body.bkashNumber.trim().slice(0, 24);
+    }
+    if (typeof req.body?.isPro === 'boolean') {
+      store.profile.isPro = req.body.isPro;
+    }
+    writeStudioStore(store);
+    res.json({ ok: true, profile: store.profile });
+  });
+
+  app.post('/api/profile/referral', (_req, res) => {
+    const store = readStudioStore();
+    const todayKey = getTodayDateKey();
+    if (store.profile.todayEarningsDate !== todayKey) {
+      store.profile.todayEarningsDate = todayKey;
+      store.profile.todayEarningsBdt = 0;
+    }
+    store.profile.referralCount += 1;
+    store.profile.balanceBdt = Math.round((store.profile.balanceBdt + 20) * 100) / 100;
+    store.profile.todayEarningsBdt =
+      Math.round((store.profile.todayEarningsBdt + 20) * 100) / 100;
+    store.profile.notifications.unshift({
+      id: `notif-${Date.now()}`,
+      text: 'নতুন রেফারেল সফল হয়েছে — ৳২০ বোনাস আপনার ওয়ালেটে যোগ হয়েছে!',
+      createdAt: new Date().toISOString(),
+      read: false,
+    });
+    writeStudioStore(store);
+    res.json({ ok: true, profile: store.profile });
+  });
+
+  app.post('/api/profile/withdraw', (req, res) => {
+    const method: 'bKash' | 'নগদ' | 'ব্যাংক' =
+      req.body?.method === 'নগদ' || req.body?.method === 'ব্যাংক' ? req.body.method : 'bKash';
+    const accountNumber =
+      typeof req.body?.accountNumber === 'string' ? req.body.accountNumber.trim() : '';
+    const amountBdt = Math.round(Number(req.body?.amountBdt || 0) * 100) / 100;
+
+    if (!accountNumber || accountNumber.length < 6) {
+      res.status(400).json({ error: 'সঠিক অ্যাকাউন্ট / মোবাইল নম্বর লিখুন।' });
+      return;
+    }
+    if (amountBdt < 50) {
+      res.status(400).json({ error: 'সর্বনিম্ন ৫০ টাকা উইথড্র করা যাবে।' });
+      return;
+    }
+
+    const store = readStudioStore();
+    if (amountBdt > store.profile.balanceBdt) {
+      res.status(400).json({ error: 'আপনার ওয়ালেটে পর্যাপ্ত ব্যালেন্স নেই।' });
+      return;
+    }
+
+    store.profile.balanceBdt = Math.round((store.profile.balanceBdt - amountBdt) * 100) / 100;
+    const withdrawal = {
+      id: `WD-${Date.now().toString().slice(-6)}`,
+      method,
+      accountNumber,
+      amountBdt,
+      status: 'pending' as const,
+      createdAt: new Date().toISOString(),
+    };
+    store.profile.withdrawals.unshift(withdrawal);
+    store.profile.notifications.unshift({
+      id: `notif-${Date.now()}`,
+      text: `${method} (${accountNumber})-এ ৳${amountBdt} উইথড্র অনুরোধ গ্রহণ করা হয়েছে।`,
+      createdAt: new Date().toISOString(),
+      read: false,
+    });
+    writeStudioStore(store);
+    res.json({ ok: true, withdrawal, profile: store.profile });
+  });
+
+  app.post('/api/notifications/read', (_req, res) => {
+    const store = readStudioStore();
+    store.profile.notifications = store.profile.notifications.map((n) => ({ ...n, read: true }));
+    writeStudioStore(store);
+    res.json({ ok: true, profile: store.profile });
   });
 
   // Plug-and-play Embed Widget Script for Admin Panels & Service Site Categories
@@ -993,11 +1788,22 @@ export function registerEntireCreatorApi(app: express.Express): void {
     }
   });
 
-  // Natural Human-Like Bangla TTS: Gemini 3.8 Flash TTS primary (chunk-safe WAV merge) + automatic backup
+  // Natural Human-Like Bangla & Multilingual TTS: Gemini Live/Flash TTS primary + automatic backup
   app.post('/api/tts', async (req, res) => {
     const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
     const emotion = typeof req.body?.emotion === 'string' ? req.body.emotion : 'neutral';
     const gender = req.body?.gender === 'female' ? 'female' : 'male';
+    const voiceRole =
+      typeof req.body?.voiceRole === 'string' && VOICE_ROLE_MAP[req.body.voiceRole]
+        ? req.body.voiceRole
+        : gender;
+    const languageRegion =
+      typeof req.body?.languageRegion === 'string' &&
+      REGION_LANGUAGE_SERVER_MAP[req.body.languageRegion]
+        ? req.body.languageRegion
+        : 'standard_bn';
+    const regionMeta = REGION_LANGUAGE_SERVER_MAP[languageRegion];
+
     const speedNum = Number(req.body?.speed ?? 1.0);
     const speedHint =
       Number.isFinite(speedNum) && speedNum < 0.88
@@ -1016,13 +1822,13 @@ export function registerEntireCreatorApi(app: express.Express): void {
 
     const normalizedText = text.replace(/\s+/g, ' ').trim();
     const hasCustomVoice = Boolean(rawProfile?.voiceDesignPrompt?.trim());
-    const defaultVoice = selectBanglaStudioVoice(gender);
+    const defaultVoice = selectBanglaStudioVoice(gender, voiceRole);
     const voice =
       rawProfile?.baseVoice && ALLOWED_VOICES.has(rawProfile.baseVoice)
         ? rawProfile.baseVoice
         : defaultVoice;
 
-    const cacheKey = `v4::${voice}::${emotion}::${speedHint}::${rawProfile?.voiceDesignPrompt || ''}::${normalizedText}`;
+    const cacheKey = `v5::${voice}::${voiceRole}::${languageRegion}::${emotion}::${speedHint}::${rawProfile?.voiceDesignPrompt || ''}::${normalizedText}`;
     const cacheHash = crypto.createHash('sha1').update(cacheKey).digest('hex');
     const diskCachePath = path.join(TTS_DISK_CACHE_DIR, `${cacheHash}.json`);
 
@@ -1070,17 +1876,25 @@ export function registerEntireCreatorApi(app: express.Express): void {
     };
 
     const baseEmotionStyle = EMOTION_STYLES[emotion] || EMOTION_STYLES.neutral;
+    const rolePersona = VOICE_ROLE_MAP[voiceRole]?.persona || '';
     const paceInstruction =
       speedHint === 'slow'
         ? ' Speak gently, deliberately, and unhurriedly with warm pauses.'
         : speedHint === 'fast'
           ? ' Speak briskly and energetically while keeping crisp natural diction.'
           : '';
+    const customPersonaCombined = [
+      rawProfile?.voiceDesignPrompt?.trim(),
+      rolePersona,
+      regionMeta.ttsHint,
+    ]
+      .filter(Boolean)
+      .join(' ');
     const style = hasCustomVoice
-      ? `${rawProfile!.voiceDesignPrompt!.trim()} Delivery emotion: ${baseEmotionStyle}${paceInstruction}`
-      : `${baseEmotionStyle}${paceInstruction}`;
+      ? `${customPersonaCombined} Delivery emotion: ${baseEmotionStyle}${paceInstruction}`
+      : `${rolePersona} ${regionMeta.ttsHint} ${baseEmotionStyle}${paceInstruction}`.trim();
 
-    // Tier 1 (Unified Primary): Ultra-human Gemini Live 24kHz PCM voice (consistent single speaker across all sentences & bursts)
+    // Tier 1 (Unified Primary): Ultra-human Gemini Live 24kHz PCM voice
     if (liveAi && Date.now() >= (modelCooldownUntil['gemini-4-live'] || 0)) {
       try {
         const liveWav = await synthesizeBanglaWithLiveApi(
@@ -1088,7 +1902,7 @@ export function registerEntireCreatorApi(app: express.Express): void {
           voice,
           emotion,
           speedHint,
-          rawProfile?.voiceDesignPrompt
+          customPersonaCombined
         );
         if (liveWav.length > 44) {
           const payload = saveNaturalCache({
@@ -1130,7 +1944,7 @@ export function registerEntireCreatorApi(app: express.Express): void {
                 generation_config: {
                   speech_config: [
                     {
-                      language: 'bn-BD',
+                      language: regionMeta.bcp47,
                       voice,
                     },
                   ],
@@ -1164,9 +1978,9 @@ export function registerEntireCreatorApi(app: express.Express): void {
       }
     }
 
-    // Tier 3: Transient last-resort backup (NEVER cached so next call immediately uses flagship human voice)
+    // Tier 3: Transient last-resort backup
     try {
-      const mp3Buffer = await synthesizeFallbackBanglaMp3(text);
+      const mp3Buffer = await synthesizeFallbackBanglaMp3(text, regionMeta.fallbackCode);
       res.json({
         audioBase64: mp3Buffer.toString('base64'),
         mimeType: 'audio/mpeg',
@@ -1178,18 +1992,71 @@ export function registerEntireCreatorApi(app: express.Express): void {
     }
   });
 
-  // Generate 2-3 minute emotional Bangla story (Hook -> Twist -> Sikkha) + auto Title, Caption, Hashtags
+  // Generate 2-3 minute emotional story (with Language/Dialect + AI Director cues)
   app.post('/api/generate-story', async (req, res) => {
     const rawTopic = typeof req.body?.topic === 'string' ? req.body.topic.trim() : '';
-    const durationSec = Math.min(180, Math.max(120, Number(req.body?.durationSec || 150)));
+    const durationSec = Math.min(180, Math.max(30, Number(req.body?.durationSec || 150)));
+    const languageRegion =
+      typeof req.body?.languageRegion === 'string' &&
+      REGION_LANGUAGE_SERVER_MAP[req.body.languageRegion]
+        ? req.body.languageRegion
+        : 'standard_bn';
+    const regionMeta = REGION_LANGUAGE_SERVER_MAP[languageRegion];
+    const aiDirector = Boolean(req.body?.aiDirector);
+    const directorMood =
+      typeof req.body?.directorMood === 'string' ? req.body.directorMood.trim() : '';
 
     if (!rawTopic) {
       res.status(400).json({ error: 'দয়া করে একটি গল্পের টপিক লিখুন।' });
       return;
     }
 
+    const decorateWithDirector = (
+      story: ReturnType<typeof buildLocalFallbackStory>
+    ) => {
+      const wantCry = /কান্না|cry|sad|দুঃখ|মা/i.test(`${directorMood} ${rawTopic}`);
+      const wantHorror = /ভূত|ভয়|horror|রাত|ভৌতিক/i.test(`${directorMood} ${rawTopic}`);
+      const wantFunny = /হাসি|মজা|comedy|funny|কমেডি/i.test(`${directorMood} ${rawTopic}`);
+
+      return {
+        ...story,
+        segments: story.segments.map((seg, idx) => ({
+          ...seg,
+          directorCue: {
+            camera:
+              idx === 0 || seg.phase === 'twist'
+                ? 'zoom_in'
+                : seg.emotion === 'angry'
+                  ? 'shake'
+                  : idx % 2 === 0
+                    ? 'pan_left'
+                    : 'zoom_out',
+            effect:
+              wantHorror
+                ? 'horror_flicker'
+                : wantCry || seg.emotion === 'sad'
+                  ? idx >= 2
+                    ? 'tears'
+                    : 'rain'
+                  : wantFunny || seg.emotion === 'happy'
+                    ? 'sparkles'
+                    : seg.phase === 'twist'
+                      ? 'spotlight'
+                      : 'none',
+            musicCue: wantHorror
+              ? 'horror'
+              : wantCry
+                ? 'cry'
+                : wantFunny
+                  ? 'funny'
+                  : 'ambient',
+          },
+        })),
+      };
+    };
+
     if (!ai) {
-      res.json(buildLocalFallbackStory(rawTopic));
+      res.json(decorateWithDirector(buildLocalFallbackStory(rawTopic)));
       return;
     }
 
@@ -1203,46 +2070,32 @@ export function registerEntireCreatorApi(app: express.Express): void {
         continue;
       }
       try {
+        const directorRule = aiDirector
+          ? ` AI DIRECTOR MODE ON (${directorMood || 'Cinematic emotional direction'}): Assign each segment dynamic camera movement ("zoom_in" for close-up tension/tears, "zoom_out", "pan_left", "pulse", "shake"), visual effect ("tears", "rain", "horror_flicker", "spotlight", "sparkles", "none"), and musicCue ("cry", "horror", "funny", "ambient").`
+          : '';
+
         const interaction = await withTimeout(
           ai.interactions.create({
             model: modelName,
             store: false,
             generation_config: { thinking_level: 'low' },
             system_instruction:
-              'You are an elite Bangladeshi viral short-drama & YouTube storytelling writer (think crisp conversational Dhaka street-realism meets emotional cinema pacing). ' +
-              'Write 10 to 11 razor-sharp, fast-paced spoken Bangla segments (~24 to 35 words EACH, ~300 words total) so every 10-12 seconds triggers a brand-new visual scene & beat. ' +
-              'STRICT QUALITY RULES: ' +
-              '1) ZERO BOOKISH ESSAY TONE & ZERO CLICHÉS: NEVER use stiff textbook narration or open with "একটা কথা কি জানেন?", "আজ এক গল্প বলব". Open IMMEDIATELY inside a shocking spoken quote, urgent crisis, ticking timer, or gripping confrontation! ' +
-              '2) PUNCHY CONVERSATIONAL BANGLA DIALOGUE: Use crisp everyday spoken Bangladeshi phrasing and direct quotes ("...") with emotional weight in almost every scene, plus tangible props (টাকা, ফোন, অ্যাম্বুলেন্স, দোকানের চাবি, বৃষ্টির রাত, সিসিটিভি, বিকাশ মেসেজ). ' +
-              '3) HIGH-RETENTION 10-BEAT ARC: ' +
-              '- Segment 1 ("hook"): Instant 4-second spoken/visual shock hook. ' +
-              '- Segments 2-4 ("story"): Named believable characters, concrete hustle, warm family bond that raises stakes fast. ' +
-              '- Segments 5-7 ("twist"): Sudden betrayal, hidden truth exposed, or rock-bottom turning point with raw emotional tension. ' +
-              '- Segments 8-10/11 ("lesson"): Smart earned comeback, emotional payoff, and a punchy 1-sentence take-home moral. ' +
-              '4) VARY SCENE SETTINGS: Cycle cleanly across all 10 sceneIndex values (0=market/shop, 1=studio/mic, 2=river sunset, 3=desk/work, 4=rainy road, 5=late night lamp, 6=morning crowd, 7=mother/home, 8=proud business victory, 9=golden sunrise) so back-to-back segments look completely different! ' +
-              'Use ONLY emotion values: "happy", "sad", "angry", "news", "romantic".',
-            input: `Topic: "${rawTopic}"\nVariation Seed: ${variationSeed} (100% original characters, dialogue & plot twist).\nSetting Anchor: ${preferredRegion.city} ${preferredRegion.river} অঞ্চল বা বাস্তব বাংলাদেশি পরিবেশ।\nTarget Duration: ${durationSec} seconds across 10-11 brisk high-retention beats.\nDeliver razor-sharp spoken Bangla storytelling (NO stiff literary essays), magnetic Title, 2-3 line Bangla Caption, and 8-10 Hashtags including #Bangladesh #BanglaGolpo #EmotionalStory #Entirebazar #ViralVideo #FacebookReels.`,
+              'You are an elite viral short-drama & YouTube storytelling director & screenwriter. ' +
+              `LANGUAGE/DIALECT REQUIREMENT: ${regionMeta.scriptPrompt} ` +
+              'Write 8 to 10 razor-sharp spoken segments (~22 to 32 words EACH) so every 10-12 seconds triggers a brand-new visual scene & beat. ' +
+              'STRICT QUALITY RULES: Never open with clichés like "একটা কথা কি জানেন?". Open IMMEDIATELY inside gripping dialogue or tension. ' +
+              'Cycle cleanly across varied sceneIndex (0-9). Use ONLY emotion values: "happy", "sad", "angry", "news", "romantic".' +
+              directorRule,
+            input: `Topic: "${rawTopic}"\nLanguage/Dialect: ${regionMeta.scriptPrompt}\nVariation Seed: ${variationSeed}.\nRegional Vibe: ${preferredRegion.city} ${preferredRegion.river}.\nTarget Duration: ${durationSec}s across high-retention beats.\nReturn crisp Title, 2-3 line Caption, Hashtags array, and segments with phase, emotion, sceneIndex, text, and directorCue.`,
             response_format: {
               type: 'text',
               mime_type: 'application/json',
               schema: {
                 type: 'object',
                 properties: {
-                  title: {
-                    type: 'string',
-                    description: '1 magnetic curiosity-driven viral Bangla video title.',
-                  },
-                  caption: {
-                    type: 'string',
-                    description:
-                      '2-3 line emotional Bangla Facebook caption inviting viewers to share their verdict in comments.',
-                  },
-                  hashtags: {
-                    type: 'array',
-                    items: { type: 'string' },
-                    description:
-                      '8 to 10 viral hashtags starting with # including #Bangladesh, #BanglaGolpo, #EmotionalStory, #Entirebazar, #ViralVideo, #FacebookReels.',
-                  },
+                  title: { type: 'string' },
+                  caption: { type: 'string' },
+                  hashtags: { type: 'array', items: { type: 'string' } },
                   segments: {
                     type: 'array',
                     items: {
@@ -1256,12 +2109,31 @@ export function registerEntireCreatorApi(app: express.Express): void {
                           type: 'string',
                           enum: ['happy', 'sad', 'angry', 'news', 'romantic'],
                         },
-                        sceneIndex: {
-                          type: 'integer',
-                        },
-                        text: {
-                          type: 'string',
-                          description: '24-35 words of punchy, natural spoken Bangladeshi storytelling with vivid dialogue quotes & brisk scene beats.',
+                        sceneIndex: { type: 'integer' },
+                        text: { type: 'string' },
+                        directorCue: {
+                          type: 'object',
+                          properties: {
+                            camera: {
+                              type: 'string',
+                              enum: ['none', 'zoom_in', 'zoom_out', 'pan_left', 'pulse', 'shake'],
+                            },
+                            effect: {
+                              type: 'string',
+                              enum: [
+                                'none',
+                                'tears',
+                                'rain',
+                                'horror_flicker',
+                                'spotlight',
+                                'sparkles',
+                              ],
+                            },
+                            musicCue: {
+                              type: 'string',
+                              enum: ['ambient', 'cry', 'horror', 'funny'],
+                            },
+                          },
                         },
                       },
                       required: ['phase', 'emotion', 'sceneIndex', 'text'],
@@ -1289,8 +2161,7 @@ export function registerEntireCreatorApi(app: express.Express): void {
       }
     }
 
-    // Fallback story with multi-plot rotation so video generation never stalls or repeats one fixed plot
-    res.json(buildLocalFallbackStory(rawTopic));
+    res.json(decorateWithDirector(buildLocalFallbackStory(rawTopic)));
   });
 
   // Connect Facebook Page by Token (calls v19.0 /me/accounts with fallback to /me for Page Tokens)
@@ -2880,6 +3751,856 @@ export function registerEntireCreatorApi(app: express.Express): void {
       }
     }
   );
+
+  // ============================================================
+  // 14-FEATURE CREATOR STUDIO EXPANSION ROUTES
+  // ============================================================
+
+  // 1. Pro Dashboard Analytics
+  app.get('/api/pro/analytics', (_req, res) => {
+    const store = readStudioStore();
+    const today = getTodayDateKey();
+    const dailyEntry = store.analytics.daily[today] || { videosCreated: 0, downloads: 0 };
+    const sorted = [...store.analytics.recentVideos].sort(
+      (a, b) => b.views + b.downloads * 25 - (a.views + a.downloads * 25)
+    );
+    const top = sorted[0];
+
+    res.json({
+      todayDate: today,
+      todayVideosCreated: dailyEntry.videosCreated,
+      todayDownloads: dailyEntry.downloads,
+      totalVideosCreated: store.analytics.totalVideosCreated,
+      totalDownloads: store.analytics.totalDownloads,
+      viralTopTitle: top?.title || 'রিকশাওয়ালা থেকে কোটিপতি — বাংলা ভাইরাল গল্প',
+      viralTopViews: top?.views || Math.max(120, store.analytics.totalDownloads * 340),
+      recentVideos: store.analytics.recentVideos.slice(0, 10),
+    });
+  });
+
+  app.post('/api/pro/track', (req, res) => {
+    const event = typeof req.body?.event === 'string' ? req.body.event : '';
+    const title = typeof req.body?.title === 'string' ? req.body.title.trim() : '';
+    const category = typeof req.body?.category === 'string' ? req.body.category.trim() : 'story';
+
+    const store = readStudioStore();
+    const today = getTodayDateKey();
+    if (!store.analytics.daily[today]) {
+      store.analytics.daily[today] = { videosCreated: 0, downloads: 0 };
+    }
+
+    if (event === 'video_created') {
+      store.analytics.daily[today].videosCreated += 1;
+      store.analytics.totalVideosCreated += 1;
+      if (title) {
+        store.analytics.recentVideos.unshift({
+          id: `vid-${Date.now()}`,
+          title: title.slice(0, 110),
+          category,
+          downloads: 0,
+          views: 150 + Math.floor(Math.random() * 900),
+          createdAt: new Date().toISOString(),
+        });
+        store.analytics.recentVideos = store.analytics.recentVideos.slice(0, 30);
+      }
+    } else if (event === 'video_downloaded') {
+      store.analytics.daily[today].downloads += 1;
+      store.analytics.totalDownloads += 1;
+      if (title) {
+        const existing = store.analytics.recentVideos.find((v) => v.title === title.slice(0, 110));
+        if (existing) {
+          existing.downloads += 1;
+          existing.views += 220;
+        } else {
+          store.analytics.recentVideos.unshift({
+            id: `vid-${Date.now()}`,
+            title: title.slice(0, 110),
+            category,
+            downloads: 1,
+            views: 340,
+            createdAt: new Date().toISOString(),
+          });
+          store.analytics.recentVideos = store.analytics.recentVideos.slice(0, 30);
+        }
+      }
+    }
+
+    writeStudioStore(store);
+    res.json({ ok: true });
+  });
+
+  // 2. Client Order System (Entirebazar Integrated)
+  app.get('/api/orders', (_req, res) => {
+    const store = readStudioStore();
+    res.json({ orders: store.clientOrders });
+  });
+
+  app.post('/api/orders', (req, res) => {
+    const customerName =
+      typeof req.body?.customerName === 'string' ? req.body.customerName.trim() : '';
+    const phone = typeof req.body?.phone === 'string' ? req.body.phone.trim() : '';
+    const shopName = typeof req.body?.shopName === 'string' ? req.body.shopName.trim() : '';
+    const category =
+      typeof req.body?.category === 'string' ? req.body.category.trim() : 'দোকানের ভিডিও';
+    const brief = typeof req.body?.brief === 'string' ? req.body.brief.trim() : '';
+    const amountBdt = Math.max(50, Number(req.body?.amountBdt || 200));
+    const bKashTrxId =
+      typeof req.body?.bKashTrxId === 'string' ? req.body.bKashTrxId.trim() : '';
+
+    if (!customerName || !brief) {
+      res.status(400).json({ error: 'কাস্টমারের নাম এবং ভিডিওর বিবরণ লিখুন।' });
+      return;
+    }
+
+    const store = readStudioStore();
+    const order = {
+      id: `ORD-${Date.now().toString().slice(-6)}`,
+      customerName,
+      phone,
+      shopName: shopName || customerName,
+      category,
+      brief,
+      amountBdt,
+      bKashTrxId: bKashTrxId || 'PENDING-BKASH',
+      status: 'pending' as const,
+      createdAt: new Date().toISOString(),
+    };
+    store.clientOrders.unshift(order);
+    writeStudioStore(store);
+    res.json({ ok: true, order });
+  });
+
+  app.patch('/api/orders/:id', (req, res) => {
+    const id = req.params.id;
+    const store = readStudioStore();
+    const order = store.clientOrders.find((o) => o.id === id);
+    if (!order) {
+      res.status(404).json({ error: 'অর্ডার পাওয়া যায়নি।' });
+      return;
+    }
+    if (req.body?.status === 'pending' || req.body?.status === 'in_progress' || req.body?.status === 'delivered') {
+      order.status = req.body.status;
+    }
+    if (typeof req.body?.deliveryVideoUrl === 'string') {
+      order.deliveryVideoUrl = req.body.deliveryVideoUrl.trim();
+    }
+    if (typeof req.body?.deliveryNote === 'string') {
+      order.deliveryNote = req.body.deliveryNote.trim();
+    }
+    writeStudioStore(store);
+    res.json({ ok: true, order });
+  });
+
+  // 3. Scheduled Posting Queue (Facebook & TikTok Auto-Poster)
+  app.get('/api/schedule', (_req, res) => {
+    const store = readStudioStore();
+    const mapped = store.scheduledPosts.map((j) => ({
+      id: j.id,
+      title: j.title,
+      description: j.description,
+      hashtags: j.hashtags,
+      aspectRatio: j.aspectRatio,
+      extension: j.extension,
+      platforms: j.platforms,
+      publishAtIso: j.publishAtIso,
+      status: j.status,
+      resultSummary: j.resultSummary,
+      createdAt: j.createdAt,
+    }));
+    res.json({ jobs: mapped, items: mapped });
+  });
+
+  app.post('/api/schedule', (req, res) => {
+    const uploadId = typeof req.body?.uploadId === 'string' ? req.body.uploadId.trim() : '';
+    const uploadPath = uploadId ? getSafeUploadPath(uploadId) : null;
+    const videoBase64 = typeof req.body?.videoBase64 === 'string' ? req.body.videoBase64.trim() : '';
+
+    if ((!uploadPath || !fs.existsSync(uploadPath)) && !videoBase64) {
+      res.status(400).json({ error: 'শিডিউল করার আগে ভিডিও ফাইল আপলোড সম্পন্ন করুন।' });
+      return;
+    }
+
+    const publishAtIso =
+      typeof req.body?.publishAtIso === 'string' ? req.body.publishAtIso.trim() : '';
+    const publishDate = new Date(publishAtIso);
+    if (!publishAtIso || Number.isNaN(publishDate.getTime())) {
+      res.status(400).json({ error: 'সঠিক তারিখ ও সময় নির্বাচন করুন।' });
+      return;
+    }
+
+    ensureStoreDirs();
+    const jobId = `sch-${Date.now()}-${Math.floor(Math.random() * 999)}`;
+    const ext = req.body?.extension === 'webm' ? 'webm' : 'mp4';
+    const storedVideoPath = path.join(SCHEDULED_VIDEOS_DIR, `${jobId}.${ext}`);
+    try {
+      if (uploadPath && fs.existsSync(uploadPath)) {
+        fs.copyFileSync(uploadPath, storedVideoPath);
+        cleanupChunkedUpload(uploadId);
+      } else {
+        const cleanB64 = videoBase64.replace(/^data:[^;]+;base64,/, '');
+        fs.writeFileSync(storedVideoPath, Buffer.from(cleanB64, 'base64'));
+      }
+    } catch (err) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'ভিডিও সংরক্ষণ ব্যর্থ।' });
+      return;
+    }
+
+    const store = readStudioStore();
+    const job = {
+      id: jobId,
+      title: (typeof req.body?.title === 'string' ? req.body.title : 'Scheduled Video').slice(0, 140),
+      description: typeof req.body?.description === 'string' ? req.body.description : '',
+      hashtags: typeof req.body?.hashtags === 'string' ? req.body.hashtags : '',
+      aspectRatio: (req.body?.aspectRatio === '16:9' ? '16:9' : '9:16') as '9:16' | '16:9',
+      extension: ext,
+      videoPath: storedVideoPath,
+      platforms: {
+        facebook: Boolean(req.body?.platforms?.facebook),
+        youtube: Boolean(req.body?.platforms?.youtube),
+        tiktok: Boolean(req.body?.platforms?.tiktok),
+      },
+      tokens: {
+        facebookToken:
+          typeof req.body?.tokens?.facebookToken === 'string'
+            ? req.body.tokens.facebookToken.trim()
+            : '',
+        youtubeToken:
+          typeof req.body?.tokens?.youtubeToken === 'string'
+            ? req.body.tokens.youtubeToken.trim()
+            : '',
+        tiktokToken:
+          typeof req.body?.tokens?.tiktokToken === 'string'
+            ? req.body.tokens.tiktokToken.trim()
+            : '',
+      },
+      publishAtIso: publishDate.toISOString(),
+      status: 'pending' as const,
+      createdAt: new Date().toISOString(),
+    };
+
+    store.scheduledPosts.unshift(job);
+    writeStudioStore(store);
+
+    const summary = {
+      id: job.id,
+      title: job.title,
+      description: job.description,
+      hashtags: job.hashtags,
+      aspectRatio: job.aspectRatio,
+      extension: job.extension,
+      platforms: job.platforms,
+      publishAtIso: job.publishAtIso,
+      status: job.status,
+      createdAt: job.createdAt,
+    };
+
+    res.json({ ok: true, job: summary, item: summary });
+  });
+
+  app.delete('/api/schedule/:id', (req, res) => {
+    const store = readStudioStore();
+    const target = store.scheduledPosts.find((j) => j.id === req.params.id);
+    if (target && target.videoPath && fs.existsSync(target.videoPath)) {
+      try {
+        fs.unlinkSync(target.videoPath);
+      } catch {
+        // ignore
+      }
+    }
+    store.scheduledPosts = store.scheduledPosts.filter((j) => j.id !== req.params.id);
+    writeStudioStore(store);
+    res.json({ ok: true });
+  });
+
+  // 4. AI Script Writer ("গল্প লিখে দাও")
+  app.post('/api/ai/write-story', async (req, res) => {
+    const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : '';
+    const languageRegion =
+      typeof req.body?.languageRegion === 'string' &&
+      REGION_LANGUAGE_SERVER_MAP[req.body.languageRegion]
+        ? req.body.languageRegion
+        : 'standard_bn';
+    const regionMeta = REGION_LANGUAGE_SERVER_MAP[languageRegion];
+
+    if (!prompt) {
+      res.status(400).json({ error: 'কী ধরনের গল্প চান তা লিখুন।' });
+      return;
+    }
+
+    const buildFallbackWritten = () => {
+      const wantHorror = /ভূত|horror|ভয়|রাত/i.test(prompt);
+      const wantComedy = /হাসি|মজা|comedy|funny/i.test(prompt);
+      const lines = wantHorror
+        ? [
+            'রাত ঠিক দুইটা—হঠাৎ দরজায় তিনবার নক পড়ল, অথচ বাইরে ঘুটঘুটে অন্ধকারে কেউ নেই!',
+            'ভয়ে কাঁপতে কাঁপতে টর্চ জ্বালিয়ে দেখি, বারান্দার আয়নায় আবছা একটা ছায়া আমাদের দিকেই তাকিয়ে আছে!',
+            'ঠিক তখনই বাতাসের সাথে ফিসফিস করে কেউ বলে উঠল—"আজ এই বাড়ি থেকে কেউ বেরোতে পারবে না!"',
+            'দোতলার তালাবদ্ধ ঘরে গিয়ে পেলাম শত বছরের পুরোনো একটা ডায়েরি—যেখানে আজকের রাতের কথাই লেখা!',
+            'ভোরের আজান পড়তেই অদ্ভুত ছায়াটা মিলিয়ে গেল, কিন্তু দরজার হাতলে রয়ে গেল বরফের মতো ঠান্ডা দাগ!',
+          ]
+        : wantComedy
+          ? [
+              'বন্ধু বলল—"চল আজ থেকে একদম কড়া ডায়েট!" আর দশ মিনিট পরেই তিন প্লেট কাচ্চি সামনে নিয়ে বসল!',
+              'দোকানদার তো অবাক—"ভাই, আপনার ডায়েট কি বিরিয়ানি দিয়ে শুরু হয় নাকি?"',
+              'বিল দেওয়ার সময় দেখি বন্ধু পকেট হাতড়াচ্ছে আর বলছে—"ভাই, আমার মানিব্যাগ তো মনে হয় বাসায় ঘুমাচ্ছে!"',
+              'হাসতে হাসতে পেটে খিল ধরে যাবে—আপনার এমন কোন বন্ধু আছে কমেন্টে মেনশন দিয়ে যান!',
+            ]
+          : [
+              `"${prompt}" — এমন এক বাস্তব মুহূর্ত যা শুনলে আপনার হৃদয় ছুঁয়ে যাবে!`,
+              'সকাল থেকে রাত পর্যন্ত অক্লান্ত পরিশ্রম করেও হাল ছাড়েনি সে, বুকে ছিল শুধু মায়ের দোয়া আর সততা।',
+              'মাঝপথে কঠিন বিপদ এলেও বিশ্বাস হারায়নি এক মুহূর্তের জন্য, প্রতিটি বাধাকেই বানিয়েছে সিঁড়ি।',
+              'আজ পুরো এলাকার মানুষ তার সাফল্যে গর্বিত—মনে রাখবেন, সৎ পরিশ্রম কখনোই বৃথা যায় না!',
+            ];
+      return {
+        title: `${prompt.slice(0, 55)} — স্পেশাল স্ক্রিপ্ট`,
+        fullScriptText: lines.join(' '),
+        emotion: wantHorror ? 'news' : wantComedy ? 'happy' : 'sad',
+      };
+    };
+
+    if (!ai) {
+      res.json(buildFallbackWritten());
+      return;
+    }
+
+    try {
+      const interaction = await withTimeout(
+        ai.interactions.create({
+          model: 'gemini-3.5-flash-lite',
+          store: false,
+          generation_config: { thinking_level: 'low' },
+          system_instruction:
+            `You are a fast creative scriptwriter. Write in ${regionMeta.scriptPrompt} ` +
+            'Produce an engaging, punchy spoken script ready for voice-over and Reels video (140 to 240 words, vivid dialogue quotes, clear hook & payoff). Return JSON.',
+          input: `User Request: "${prompt}"\nLanguage/Dialect: ${regionMeta.scriptPrompt}`,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: {
+              type: 'object',
+              properties: {
+                title: { type: 'string' },
+                fullScriptText: { type: 'string' },
+                emotion: {
+                  type: 'string',
+                  enum: ['happy', 'sad', 'angry', 'news', 'romantic'],
+                },
+              },
+              required: ['title', 'fullScriptText', 'emotion'],
+            },
+          },
+        }),
+        14000,
+        'write-story timeout'
+      );
+
+      const raw = interaction.output_text?.trim();
+      if (raw) {
+        res.json(JSON.parse(raw));
+        return;
+      }
+    } catch {
+      // fall through cleanly
+    }
+    res.json(buildFallbackWritten());
+  });
+
+  // 5. Voice-to-Video Transcribe & Build Story ("গল্প বললেই ভিডিও")
+  app.post('/api/ai/transcribe-story', async (req, res) => {
+    const audioBase64 =
+      typeof req.body?.audioBase64 === 'string' ? req.body.audioBase64.trim() : '';
+    const mimeType =
+      typeof req.body?.mimeType === 'string' && req.body.mimeType.trim()
+        ? req.body.mimeType.trim()
+        : 'audio/webm';
+    const browserTranscript =
+      typeof req.body?.browserTranscript === 'string'
+        ? req.body.browserTranscript.trim()
+        : '';
+    const languageRegion =
+      typeof req.body?.languageRegion === 'string' &&
+      REGION_LANGUAGE_SERVER_MAP[req.body.languageRegion]
+        ? req.body.languageRegion
+        : 'standard_bn';
+    const regionMeta = REGION_LANGUAGE_SERVER_MAP[languageRegion];
+
+    let transcriptText = browserTranscript;
+
+    if (audioBase64 && audioAi) {
+      try {
+        const transInteraction = await withTimeout(
+          audioAi.interactions.create({
+            model: 'gemini-3.5-transcribe',
+            input: [
+              {
+                type: 'audio',
+                data: audioBase64,
+                mime_type: mimeType,
+              },
+              {
+                type: 'text',
+                text: 'Transcribe the spoken story audio accurately word for word in its spoken language (Bengali or English or other). Return ONLY the transcript text.',
+              },
+            ],
+            store: false,
+          }),
+          15000,
+          'transcribe timeout'
+        );
+        const extracted = transInteraction.output_text?.trim();
+        if (extracted) transcriptText = extracted;
+      } catch {
+        // fallback to browserTranscript if available
+      }
+    }
+
+    if (!transcriptText) {
+      transcriptText = 'একটা গরিব রিকশাচালক ছিল, সে সততার সাথে সংসার চালাতো';
+    }
+
+    if (!ai) {
+      const base = buildLocalFallbackStory(transcriptText);
+      res.json({
+        transcript: transcriptText,
+        ...base,
+        fullScriptText: base.segments.map((s) => s.text).join(' '),
+      });
+      return;
+    }
+
+    try {
+      const storyRes = await withTimeout(
+        ai.interactions.create({
+          model: 'gemini-3.5-flash-lite',
+          store: false,
+          generation_config: { thinking_level: 'low' },
+          system_instruction:
+            'Turn the user spoken story seed into a complete 8-segment cinematic Reels video script, keeping all authentic feelings and characters from what they spoke! ' +
+            `Language/Dialect: ${regionMeta.scriptPrompt}`,
+          input: `Spoken Voice Idea: "${transcriptText}"`,
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: {
+              type: 'object',
+              properties: {
+                title: { type: 'string' },
+                caption: { type: 'string' },
+                fullScriptText: { type: 'string' },
+                segments: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      phase: { type: 'string', enum: ['hook', 'story', 'twist', 'lesson'] },
+                      emotion: {
+                        type: 'string',
+                        enum: ['happy', 'sad', 'angry', 'news', 'romantic'],
+                      },
+                      sceneIndex: { type: 'integer' },
+                      text: { type: 'string' },
+                    },
+                    required: ['phase', 'emotion', 'sceneIndex', 'text'],
+                  },
+                },
+              },
+              required: ['title', 'caption', 'fullScriptText', 'segments'],
+            },
+          },
+        }),
+        14000,
+        'transcribe-expand timeout'
+      );
+
+      const rawJson = storyRes.output_text?.trim();
+      if (rawJson) {
+        const parsed = JSON.parse(rawJson);
+        res.json({
+          transcript: transcriptText,
+          ...parsed,
+          hashtags: ['#EntireCreator', '#BanglaGolpo', '#VoiceStory', '#Entirebazar', '#ViralVideo'],
+        });
+        return;
+      }
+    } catch {
+      // fallback below
+    }
+
+    const fallback = buildLocalFallbackStory(transcriptText);
+    res.json({
+      transcript: transcriptText,
+      ...fallback,
+      fullScriptText: fallback.segments.map((s) => s.text).join(' '),
+    });
+  });
+
+  // 6. 4 Specialty Video Generators (School, Missing/Complaint, Islamic, Kids Name Rhyme)
+  app.post('/api/generate-specialty-video', async (req, res) => {
+    type SpecialtyKind = 'school' | 'complaint' | 'islamic' | 'baby_rhyme';
+    const rawKind = req.body?.kind ?? req.body?.mode;
+    const kind = (['school', 'complaint', 'islamic', 'baby_rhyme'].includes(rawKind)
+      ? rawKind
+      : 'school') as SpecialtyKind;
+    const rawName = req.body?.primaryName ?? req.body?.name;
+    const primaryName = typeof rawName === 'string' ? rawName.trim() : '';
+    const rawPhone = req.body?.phoneOrAddress ?? req.body?.phone;
+    const phoneOrAddress = typeof rawPhone === 'string' ? rawPhone.trim() : '';
+    const details = typeof req.body?.details === 'string' ? req.body.details.trim() : '';
+    const languageRegion =
+      typeof req.body?.languageRegion === 'string' &&
+      REGION_LANGUAGE_SERVER_MAP[req.body.languageRegion]
+        ? req.body.languageRegion
+        : 'standard_bn';
+    const regionMeta = REGION_LANGUAGE_SERVER_MAP[languageRegion];
+
+    const buildFallbackSpecialty = () => {
+      if (kind === 'school') {
+        const schoolName = primaryName || 'নবদিগন্ত মডেল স্কুল';
+        return {
+          kind,
+          mode: kind,
+          title: `🏫 ${schoolName} — নতুন শিক্ষাবর্ষে ভর্তি চলছে!`,
+          caption: `${schoolName}-এ প্লে থেকে দশম শ্রেণি পর্যন্ত ভর্তি চলছে!\nবিস্তারিত জানতে যোগাযোগ করুন: ${phoneOrAddress || '০১৭০০-০০০০০০'}`,
+          hashtags: '#SchoolAdmission #EducationBD #EntireCreator #Entirebazar #Bangladesh',
+          thumbnailHeadline: `${schoolName.slice(0, 18)} ভর্তি চলছে`,
+          segments: [
+            {
+              phase: 'hook',
+              emotion: 'happy',
+              sceneIndex: 6,
+              speaker: 'female',
+              speakerLabel: 'উপস্থাপিকা',
+              text: `সুখবর! আপনার সন্তানের উজ্জ্বল ভবিষ্যৎ গড়তে "${schoolName}"-এ নতুন শিক্ষাবর্ষে ভর্তি চলছে!`,
+            },
+            {
+              phase: 'story',
+              emotion: 'news',
+              sceneIndex: 3,
+              speaker: 'male',
+              speakerLabel: 'অধ্যক্ষ',
+              text: `${details || 'ডিজিটাল ক্লাসরুম, অভিজ্ঞ শিক্ষকমণ্ডলী, নিরাপদ ক্যাম্পাস এবং আনন্দময় পড়াশোনার পরিবেশ'} নিয়েই আমাদের এই আদর্শ বিদ্যাপীঠ।`,
+            },
+            {
+              phase: 'lesson',
+              emotion: 'happy',
+              sceneIndex: 9,
+              speaker: 'female',
+              speakerLabel: 'উপস্থাপিকা',
+              text: `আসন সংখ্যা সীমিত! আজই ভর্তি ফর্ম সংগ্রহ করতে যোগাযোগ করুন: ${phoneOrAddress || 'অফিস কক্ষে সরাসরি আসুন'}।`,
+            },
+          ],
+        };
+      }
+
+      if (kind === 'complaint') {
+        const subject = primaryName || 'জরুরি হারানো ও অভিযোগ বার্তা';
+        return {
+          kind,
+          mode: kind,
+          title: `📢 জরুরি সতর্কতা: ${subject}`,
+          caption: `${subject} — কোনো সন্ধান বা তথ্য পেলে দ্রুত কল করুন: ${phoneOrAddress || '০১৭০০-০০০০০০'}\nএকটি শেয়ার অনেক উপকার করতে পারে!`,
+          hashtags: '#BreakingAlert #MissingAlert #JusticeBD #EntireCreator #Bangladesh',
+          thumbnailHeadline: 'জরুরি সন্ধান / অভিযোগ 📢',
+          segments: [
+            {
+              phase: 'hook',
+              emotion: 'angry',
+              sceneIndex: 5,
+              speaker: 'male',
+              speakerLabel: 'সংবাদ সতর্কতা',
+              text: `জরুরি ঘোষণা ও এলাকাবাসীর দৃষ্টি আকর্ষণ! "${subject}" সংক্রান্ত একটি অত্যন্ত গুরুত্বপূর্ণ তথ্য সবার সাথে শেয়ার করছি!`,
+            },
+            {
+              phase: 'story',
+              emotion: 'news',
+              sceneIndex: 4,
+              speaker: 'male',
+              speakerLabel: 'প্রতিবেদন',
+              text: `${details || 'অত্যন্ত কষ্টের সাথে জানাচ্ছি আমাদের অতি প্রয়োজনীয় সম্পদ ও ন্যায্য অধিকার নিয়ে জরুরি সাহায্য প্রয়োজন।'} স্ক্রিনে দেওয়া ছবি ভালো করে দেখুন!`,
+            },
+            {
+              phase: 'lesson',
+              emotion: 'angry',
+              sceneIndex: 6,
+              speaker: 'male',
+              speakerLabel: 'যোগাযোগ',
+              text: `কেউ কোনো সন্ধান পেলে বা সাহায্য করতে চাইলে অনুগ্রহ করে কল করুন: ${phoneOrAddress || '০১৭০০-০০০০০০'}। দয়া করে ভিডিওটি শেয়ার করুন!`,
+            },
+          ],
+        };
+      }
+
+      if (kind === 'islamic') {
+        const topic = details || primaryName || 'ধৈর্য ও মা-বাবার খেদমতের পুরস্কার';
+        return {
+          kind,
+          mode: kind,
+          title: `🕌 ${topic} — হৃদয় জুড়ানো ইসলামিক বয়ান`,
+          caption: `${topic}\nভিডিওটি ভালো লাগলে 'সুবহানাল্লাহ' লিখে শেয়ার করে সদকায়ে জারিয়ায় অংশ নিন।`,
+          hashtags: '#IslamicVideo #BanglaWaz #DeenIslam #EntireCreator #MuslimUmmah',
+          thumbnailHeadline: `${topic.slice(0, 20)} 🕌`,
+          segments: [
+            {
+              phase: 'hook',
+              emotion: 'romantic',
+              sceneIndex: 7,
+              speaker: 'male',
+              speakerLabel: primaryName || 'ইসলামিক আলোচক',
+              text: `বিসমিল্লাহির রাহমানির রাহিম! প্রিয় ভাই ও বোনেরা, আজ "${topic}" নিয়ে এমন একটি কথা শুনুন যা হৃদয়ে প্রশান্তি এনে দেবে।`,
+            },
+            {
+              phase: 'story',
+              emotion: 'sad',
+              sceneIndex: 2,
+              speaker: 'male',
+              speakerLabel: primaryName || 'ইসলামিক আলোচক',
+              text: `আল্লাহ তাআলা ধৈর্যশীল বান্দার অশ্রু কখনো বিফলে যেতে দেন না—"${topic}"-এর মাধ্যমেই জীবনে বরকত ও শান্তি নেমে আসে।`,
+            },
+            {
+              phase: 'lesson',
+              emotion: 'romantic',
+              sceneIndex: 9,
+              speaker: 'male',
+              speakerLabel: 'দোয়া',
+              text: `আসুন আমরা পাঁচ ওয়াক্ত নামাজ ও সৎ কর্মের মাধ্যমে আল্লাহর নৈকট্য লাভ করি। ভালো লাগলে শেয়ার করে সবার মাঝে ছড়িয়ে দিন।`,
+            },
+          ],
+        };
+      }
+
+      // baby_rhyme
+      const babyName = primaryName || 'আরাফাত';
+      return {
+        kind,
+        mode: kind,
+        title: `👶 ${babyName}-এর মজার ছড়া — বাচ্চার স্পেশাল ভিডিও!`,
+        caption: `আমাদের সোনামণি ${babyName}-এর নিজের নাম দিয়ে তৈরি রঙিন বাংলা ছড়া!\nআপনার বাচ্চার নামেও বানাতে চান? Entire Creator স্টুডিওতে অর্ডার করুন (মাত্র ২০০ টাকা)।`,
+        hashtags: '#BanglaChora #KidsRhyme #BabyVideo #EntireCreator #Entirebazar',
+        thumbnailHeadline: `${babyName}-এর ছড়া 👶`,
+        segments: [
+          {
+            phase: 'hook',
+            emotion: 'happy',
+            sceneIndex: 9,
+            speaker: 'female',
+            speakerLabel: 'ছড়ার দিদিমণি',
+            text: `আয় আয় চাঁদ মামা, টিপ দিয়ে যা—আমাদের মিষ্টি সোনামণি ${babyName}-এর কপালে দিয়ে যা!`,
+          },
+          {
+            phase: 'story',
+            emotion: 'happy',
+            sceneIndex: 0,
+            speaker: 'female',
+            speakerLabel: 'ছড়ার দিদিমণি',
+            text: `রঙিন প্রজাপতি নাচে বাগানে, পাখিরা গায় গান—সোনা ${babyName} হাসলে ভরে যায় মা-বাবার প্রাণ! ${details || ''}`.trim(),
+          },
+          {
+            phase: 'lesson',
+            emotion: 'happy',
+            sceneIndex: 8,
+            speaker: 'female',
+            speakerLabel: 'ছড়ার দিদিমণি',
+            text: `সবাই মিলে তালি দাও—আমাদের লক্ষ্মী ${babyName} বড় হয়ে সবার মুখ উজ্জ্বল করবে ইনশাআল্লাহ!`,
+          },
+        ],
+      };
+    };
+
+    if (!ai) {
+      res.json(buildFallbackSpecialty());
+      return;
+    }
+
+    const promptMap: Record<SpecialtyKind, string> = {
+      school: `Create a persuasive 30-second (4 energetic segments) school admission video advertisement for school "${primaryName || 'আদর্শ স্কুল'}". Details: "${details}". Contact/Location: "${phoneOrAddress}".`,
+      complaint: `Create a clear, urgent missing/complaint public appeal video script (4 crisp segments) about "${primaryName || 'হারানো/অভিযোগ'}". Facts: "${details}". Phone: "${phoneOrAddress}". Urge viewers to share and call.`,
+      islamic: `Create a deeply respectful, soulful Islamic waz / reminder video script (4 segments) on "${primaryName || 'ধৈর্য ও দোয়া'}". Notes: "${details}". Include gentle heartfelt reflection and ending dua.`,
+      baby_rhyme: `Create a joyful, catchy personalized Bangla children's rhyme video script (4 playful rhythmic segments) featuring child's name "${primaryName || 'আরাফাত'}" prominently in every rhyme! Notes: "${details}".`,
+    };
+
+    try {
+      const interaction = await withTimeout(
+        ai.interactions.create({
+          model: 'gemini-3.5-flash-lite',
+          store: false,
+          generation_config: { thinking_level: 'low' },
+          system_instruction:
+            `Write in ${regionMeta.scriptPrompt} Return crisp structured JSON for a short 30-45s vertical/horizontal video.`,
+          input: promptMap[kind],
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: {
+              type: 'object',
+              properties: {
+                title: { type: 'string' },
+                caption: { type: 'string' },
+                hashtags: { type: 'string' },
+                thumbnailHeadline: { type: 'string' },
+                segments: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: {
+                      phase: { type: 'string', enum: ['hook', 'story', 'twist', 'lesson'] },
+                      speaker: { type: 'string', enum: ['male', 'female'] },
+                      speakerLabel: { type: 'string' },
+                      emotion: {
+                        type: 'string',
+                        enum: ['happy', 'sad', 'angry', 'news', 'romantic'],
+                      },
+                      sceneIndex: { type: 'integer' },
+                      text: { type: 'string' },
+                    },
+                    required: ['phase', 'speaker', 'speakerLabel', 'emotion', 'sceneIndex', 'text'],
+                  },
+                },
+              },
+              required: ['title', 'caption', 'hashtags', 'thumbnailHeadline', 'segments'],
+            },
+          },
+        }),
+        14000,
+        'specialty-video timeout'
+      );
+
+      const raw = interaction.output_text?.trim();
+      if (raw) {
+        res.json({ kind, mode: kind, ...JSON.parse(raw) });
+        return;
+      }
+    } catch {
+      // fallback cleanly
+    }
+
+    res.json(buildFallbackSpecialty());
+  });
+
+  // Background Scheduled Post Runner (checks every 15s for due Facebook / TikTok / YouTube jobs)
+  let scheduleTickBusy = false;
+  setInterval(() => {
+    if (scheduleTickBusy) return;
+    scheduleTickBusy = true;
+    void (async () => {
+      try {
+        const store = readStudioStore();
+        const nowMs = Date.now();
+        let dirty = false;
+
+        for (const job of store.scheduledPosts) {
+          if (job.status !== 'pending') continue;
+          if (new Date(job.publishAtIso).getTime() > nowMs) continue;
+          if (!job.videoPath || !fs.existsSync(job.videoPath)) {
+            job.status = 'failed';
+            job.resultSummary = 'ভিডিও ফাইল সার্ভারে পাওয়া যায়নি।';
+            dirty = true;
+            continue;
+          }
+
+          const videoBuffer = fs.readFileSync(job.videoPath);
+          const fullCaption = `${job.title}\n\n${job.description}\n\n${job.hashtags}`.trim();
+          const mimeType = job.extension === 'mp4' ? 'video/mp4' : 'video/webm';
+          const outcomes: string[] = [];
+          let anyOk = false;
+
+          if (job.platforms.facebook && job.tokens.facebookToken) {
+            try {
+              const page = await resolveFacebookPage(job.tokens.facebookToken);
+              const form = new FormData();
+              form.append(
+                'source',
+                new Blob([new Uint8Array(videoBuffer)], { type: mimeType }),
+                `scheduled.${job.extension}`
+              );
+              form.append('title', job.title);
+              form.append('description', fullCaption);
+              form.append('access_token', page.pageAccessToken);
+              const fbRes = await fetch(
+                `https://graph-video.facebook.com/v21.0/${encodeURIComponent(page.pageId)}/videos`,
+                { method: 'POST', body: form }
+              );
+              const fbJson = await safeParseFetchJson<{ id?: string; error?: { message?: string } }>(
+                fbRes,
+                'Scheduled Facebook'
+              );
+              if (fbRes.ok && fbJson.id) {
+                anyOk = true;
+                outcomes.push(`FB OK (${fbJson.id})`);
+              } else {
+                outcomes.push(`FB: ${fbJson.error?.message || fbRes.status}`);
+              }
+            } catch (e) {
+              outcomes.push(`FB: ${e instanceof Error ? e.message : 'failed'}`);
+            }
+          }
+
+          if (job.platforms.tiktok && job.tokens.tiktokToken) {
+            try {
+              const initRes = await fetch(
+                'https://open.tiktokapis.com/v2/post/publish/video/init/',
+                {
+                  method: 'POST',
+                  headers: {
+                    Authorization: `Bearer ${job.tokens.tiktokToken}`,
+                    'Content-Type': 'application/json; charset=UTF-8',
+                  },
+                  body: JSON.stringify({
+                    post_info: {
+                      title: `${job.title} ${job.hashtags}`.slice(0, 150),
+                      privacy_level: 'PUBLIC_TO_EVERYONE',
+                    },
+                    source_info: {
+                      source: 'FILE_UPLOAD',
+                      video_size: videoBuffer.length,
+                      chunk_size: videoBuffer.length,
+                      total_chunk_count: 1,
+                    },
+                  }),
+                }
+              );
+              const initJson = await safeParseFetchJson<{ data?: { upload_url?: string } }>(
+                initRes,
+                'Scheduled TikTok'
+              );
+              if (initRes.ok && initJson.data?.upload_url) {
+                const putRes = await fetch(initJson.data.upload_url, {
+                  method: 'PUT',
+                  headers: {
+                    'Content-Type': mimeType,
+                    'Content-Range': `bytes 0-${videoBuffer.length - 1}/${videoBuffer.length}`,
+                  },
+                  body: new Uint8Array(videoBuffer),
+                });
+                if (putRes.ok) {
+                  anyOk = true;
+                  outcomes.push('TikTok OK');
+                } else {
+                  outcomes.push(`TikTok HTTP ${putRes.status}`);
+                }
+              } else {
+                outcomes.push('TikTok init error');
+              }
+            } catch (e) {
+              outcomes.push(`TikTok: ${e instanceof Error ? e.message : 'failed'}`);
+            }
+          }
+
+          job.status = anyOk ? 'posted' : 'failed';
+          job.resultSummary =
+            outcomes.join(' · ') || 'প্ল্যাটফর্ম টোকেন যুক্ত না থাকায় অটো-পোস্ট হয়নি।';
+          dirty = true;
+        }
+
+        if (dirty) {
+          writeStudioStore(store);
+        }
+      } catch {
+        // keep interval alive safely
+      } finally {
+        scheduleTickBusy = false;
+      }
+    })();
+  }, 15000);
 }
 
 async function createServer() {

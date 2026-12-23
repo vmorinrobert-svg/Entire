@@ -36,7 +36,17 @@ export interface MotionGraphicsOverlayParams {
   voiceLevel?: number; // Real-time 0..1 audio amplitude envelope!
   aspectRatio: '9:16' | '16:9';
   customPhoto?: HTMLImageElement | null;
-  mode?: 'story' | 'viral' | 'product_ad' | 'natok' | 'jhogra' | 'part2';
+  mode?:
+    | 'story'
+    | 'viral'
+    | 'product_ad'
+    | 'natok'
+    | 'jhogra'
+    | 'part2'
+    | 'school'
+    | 'complaint'
+    | 'islamic'
+    | 'baby_rhyme';
   skipPhotoCard?: boolean;
 }
 

@@ -49,32 +49,32 @@ export function SingleHtmlModal({ isOpen, apiKey, onClose }: SingleHtmlModalProp
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-labelledby="html-export-title"
     >
-      <div className="studio-card flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden border-white/[0.14]">
-        <div className="flex items-start justify-between gap-4 border-b border-white/[0.08] p-5">
+      <div className="studio-card flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden border-slate-200 shadow-2xl">
+        <div className="flex items-start justify-between gap-4 border-b border-slate-200 p-5">
           <div>
-            <h2 id="html-export-title" className="font-display text-lg font-bold text-slate-50">
+            <h2 id="html-export-title" className="font-display text-lg font-bold text-slate-900">
               এক ফাইল HTML কোড (Copy &amp; Run)
             </h2>
-            <p className="mt-1 text-sm text-slate-400">
-              এই পুরো কোডটি একটি <code className="font-mono-num text-emerald-300">.html</code> ফাইলে সেভ করলেই মোবাইল বা কম্পিউটারে সরাসরি চলবে।
+            <p className="mt-1 text-sm text-slate-600">
+              এই পুরো কোডটি একটি <code className="font-mono-num font-semibold text-emerald-700">.html</code> ফাইলে সেভ করলেই মোবাইল বা কম্পিউটারে সরাসরি চলবে।
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="বন্ধ করুন"
-            className="btn-studio-secondary h-10 w-10 rounded-lg p-0 text-slate-400 hover:text-white"
+            className="btn-studio-secondary h-10 w-10 rounded-lg p-0 text-slate-500 hover:text-slate-900"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 border-b border-white/[0.08] bg-[#0B0E14] px-5 py-3.5">
+        <div className="flex flex-wrap items-center gap-3 border-b border-slate-200 bg-[#F8FAFC] px-5 py-3.5">
           <button
             type="button"
             onClick={handleDownload}
@@ -91,8 +91,8 @@ export function SingleHtmlModal({ isOpen, apiKey, onClose }: SingleHtmlModalProp
           >
             {copied ? (
               <>
-                <Check className="h-4 w-4 text-emerald-400" aria-hidden="true" />
-                <span className="text-emerald-300">কোড কপি হয়েছে!</span>
+                <Check className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+                <span className="text-emerald-700">কোড কপি হয়েছে!</span>
               </>
             ) : (
               <>
@@ -104,7 +104,7 @@ export function SingleHtmlModal({ isOpen, apiKey, onClose }: SingleHtmlModalProp
         </div>
 
         <div className="overflow-auto p-5">
-          <pre className="font-mono-num max-h-[46vh] overflow-auto rounded-xl border border-white/[0.08] bg-[#090B0F] p-4 text-xs leading-relaxed text-slate-300">
+          <pre className="font-mono-num max-h-[46vh] overflow-auto rounded-xl border border-slate-200 bg-slate-950 p-4 text-xs leading-relaxed text-slate-200">
             <code>{htmlSource}</code>
           </pre>
         </div>
