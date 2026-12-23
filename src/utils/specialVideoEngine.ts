@@ -726,7 +726,12 @@ export async function recordSpecialVideoBlob(options: {
       isPro4K,
       onProgress: (pct, _sec, label) => options.onProgress(pct, label),
       playClipSfx: (ctx, clip, dest) => {
-        if (clip.sfx && clip.sfx !== 'none') {
+        if (
+          clip.sfx === 'boing' ||
+          clip.sfx === 'rimshot' ||
+          clip.sfx === 'horn' ||
+          clip.sfx === 'whoosh'
+        ) {
           playFunnySoundEffect(ctx, clip.sfx, dest, clip.endSec);
         }
       },

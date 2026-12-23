@@ -294,15 +294,23 @@ export function HomeAppView({
       <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200/80 bg-white px-4 py-3 text-xs text-slate-600">
         <span className="inline-flex items-center gap-1.5 font-semibold">
           <PenTool className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
-          সব এডিটর, ক্লায়েন্ট অর্ডার ও ৩-প্ল্যাটফর্ম পোস্ট
+          সব এডিটর, ক্লায়েন্ট অর্ডার ও ৪কে প্রিমিয়াম প্ল্যান
         </span>
-        <button
-          type="button"
-          onClick={() => onNavigate('studio')}
-          className="font-bold text-emerald-700 underline underline-offset-4 hover:text-emerald-800"
-        >
-          ফুল স্টুডিও ওয়ার্কস্পেস খুলুন →
-        </button>
+        <div className="flex flex-wrap items-center gap-3">
+          <a
+            href="/premium.html"
+            className="font-bold text-amber-700 underline underline-offset-4 hover:text-amber-800"
+          >
+            প্রিমিয়াম প্ল্যান (Pro / Business) →
+          </a>
+          <button
+            type="button"
+            onClick={() => onNavigate('studio')}
+            className="font-bold text-emerald-700 underline underline-offset-4 hover:text-emerald-800"
+          >
+            ফুল স্টুডিও ওয়ার্কস্পেস →
+          </button>
+        </div>
       </div>
     </div>
   );

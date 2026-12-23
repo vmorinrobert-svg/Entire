@@ -4,7 +4,15 @@ export type AppPageScreen =
   | 'publish'
   | 'competition'
   | 'profile'
-  | 'studio';
+  | 'studio'
+  | 'tool_text_to_voice'
+  | 'tool_ai_golpo'
+  | 'tool_record_voice'
+  | 'tool_story_to_video'
+  | 'tool_edit_audio'
+  | 'tool_choose_voice'
+  | 'tool_my_projects'
+  | 'tool_downloads';
 
 export interface BazarCommentItem {
   id: string;

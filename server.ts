@@ -325,7 +325,7 @@ interface StudioPersistentStore {
     title: string;
     description: string;
     hashtags: string;
-    aspectRatio: '9:16' | '16:9';
+    aspectRatio: '9:16' | '16:9' | '4:5';
     extension: string;
     videoPath: string;
     platforms: { facebook: boolean; youtube: boolean; tiktok: boolean };
@@ -904,10 +904,588 @@ const BANGLADESH_REGIONS = [
 
 let fallbackStoryCursor = 0;
 
-function buildLocalFallbackStory(topic: string) {
+function inferCinemaDirectorMeta(text: string, emotion: string, phase: string, index: number) {
+  const lower = text.toLowerCase();
+  let placeType = 'bari';
+  if (/জঙ্গল|বন|অরণ্য|বুনো|গভীর বন|বাঘ|হরিণ|forest|jungle/.test(lower)) placeType = 'jongol';
+  else if (/কোল্ড\s*স্টোরেজ|গুদাম|গোডাউন|বস্তা|ট্রাক|cold/.test(lower)) placeType = 'cold_storage';
+  else if (/হাসপাতাল|ডাক্তার|নার্স|রোগী|ওষুধ|বেড/.test(lower)) placeType = 'hospital';
+  else if (/স্কুল|কলেজ|শ্রেণিকক্ষ|শিক্ষক|মাস্টার|বেঞ্চ/.test(lower)) placeType = 'school';
+  else if (/অফিস|কম্পিউটার|ল্যাপটপ|ফাইল|ম্যানেজার|সিসিটিভি/.test(lower)) placeType = 'office';
+  else if (/ক্ষেত|ধান|মাটি|ফসল|চাষ|জমি|কৃষক/.test(lower)) placeType = 'khet';
+  else if (/নদী|নৌকা|ঘাট|পানি|ঢেউ|পুকুর/.test(lower)) placeType = 'nodi';
+  else if (/দোকান|দোকানদার|স্টোর|মুদি|চায়ের টং|ফার্মেসি|শপ/.test(lower)) placeType = 'dokan';
+  else if (/বাজার|হাট|আড়ত|মার্কেট|বিক্রি|দাম/.test(lower)) placeType = 'bazar';
+  else if (/রাস্তা|পথ|রিকশা|রিকশাওয়ালা|ভ্যান|গাড়ি|মোড়|হাঁট|থানা/.test(lower)) placeType = 'rasta';
+
+  let lightingMood = 'day';
+  if (/বৃষ্টি|ঝড়|মেঘ|কাদা/.test(lower)) lightingMood = 'rain_storm';
+  else if (/রাত|অন্ধকার|আঁধার|মধ্যরাত|রাত্রি|১২টা|দুইটা|তিনটা/.test(lower)) lightingMood = 'night';
+  else if (/বিকেল|সন্ধ্যা|গোধূলি|বিদায়|ভোর|সূর্যাস্ত/.test(lower) || emotion === 'romantic' || placeType === 'nodi') lightingMood = 'golden_hour';
+
+  let cameraAngle = 'normal';
+  if (/চোখ|কান্না|অশ্রু|মুখ|আয়না/.test(lower) || (emotion === 'sad' && phase === 'twist')) cameraAngle = 'closeup_face';
+  else if (/উপর|আকাশ|পুরো গ্রাম/.test(lower)) cameraAngle = 'top_view';
+  else if (/রাস্তা|ক্ষেত|নদী|ভিড়|গ্রাম/.test(lower)) cameraAngle = index % 2 === 0 ? 'wide_road' : 'side_view';
+  else if (/হাঁট|দৌড়|রিকশা/.test(lower)) cameraAngle = 'side_view';
+
+  let uniqueEffect = 'none';
+  if (/আয়না/.test(lower)) uniqueEffect = 'mirror_cry';
+  else if (/ছায়া|দেয়াল/.test(lower)) uniqueEffect = 'shadow_cry';
+  else if (/অতীত|স্মৃতি|ছোটবেলা/.test(lower)) uniqueEffect = 'memory_bw';
+  else if (/থাম|স্তব্ধ|সবাই স্থির/.test(lower)) uniqueEffect = 'time_freeze';
+  else if (/ধনী|গরিব|প্রাসাদ|কুঁড়েঘর/.test(lower)) uniqueEffect = 'two_worlds';
+  else if (/কাদা|পায়ের ছাপ/.test(lower)) uniqueEffect = 'mud_footprints';
+  else if (/বিদায়|ঝরা পাতা/.test(lower)) uniqueEffect = 'farewell_leaves';
+  else if (/ভালোবাসা|দোয়া|ফুল|বিয়ে/.test(lower) || emotion === 'romantic') uniqueEffect = 'love_flowers';
+  else if ((emotion === 'sad' || /কান্না|দুঃখ/.test(lower)) && phase === 'twist') uniqueEffect = 'single_person_rain';
+
+  let sfx = 'none';
+  if (lightingMood === 'rain_storm' || /বৃষ্টি|ঝড়/.test(lower)) sfx = 'rain';
+  else if (/দরজা|নক|কড়া/.test(lower)) sfx = 'door';
+  else if (placeType === 'cold_storage' || /ট্রাক|গাড়ি|রিকশা/.test(lower)) sfx = 'truck';
+  else if (/হাঁট|দৌড়|রাস্তা|পা/.test(lower)) sfx = 'footsteps';
+  else if (/বাজার|ভিড়|মানুষ/.test(lower)) sfx = 'crowd';
+
+  return { placeType, lightingMood, cameraAngle, uniqueEffect, sfx };
+}
+
+function inferStageCastFromSegment(text: string, emotion: string, index: number) {
+  const lower = text.toLowerCase();
+  const hasMother = /মা|আম্মু|জননী|অসহায় মা|maa|ammu/.test(text);
+  const hasGirl = /বোন|স্ত্রী|মেয়ে|ভাবি|মীম|তাসনিম|রাইসা|সাদিয়া|ফারিহা|নুসরাত|জেরিন|সুমি|bhabi|apu|bon/.test(text);
+  const hasVillain = /দালাল|প্রতারক|পার্টনার|অভিযোগ|ঠকালো|মালিক|বাড়িওয়ালা|পাওনাদার|dalal|cheat|enemy/.test(text);
+  const hasOfficial = /পুলিশ|থানা|অফিসার|সাংবাদিক|টিভি|লাইভ|বিচারক|সিসিটিভি|ম্যানেজার|police|judge/.test(text);
+  const hasDoctor = /ডাক্তার|নার্স|শিক্ষক|মাস্টার|doctor|teacher/.test(text);
+  const hasWorker = /শ্রমিক|কৃষক|কুলি|মজুর|বস্তা|চাষি/.test(text);
+  const hasChild = /বাচ্চা|শিশু|খোকা|খুকু|ছোট্ট|স্কুল|child|kid/.test(text);
+  const hasElder = /বাবা|দাদা|নানা|মুরুব্বি|চাচা|হুজুর|ইমাম|বৃদ্ধ|baba|dada|elder/.test(text);
+  const hasFriend = /বন্ধু|সাথী|ক্রেতা|মানুষ|দর্শক|ছাত্র|লোকজন|friend|people/.test(text);
+
+  const isHug = /জড়িয়ে|আলিঙ্গন|বুকে টেনে/.test(lower);
+  const isLiftSack = /বস্তা|ঘাড়ে|কাঁধে|ভারী/.test(lower);
+  const isStandUp = /উঠে দাঁড়া|চেয়ার ছেড়ে/.test(lower);
+  const isPickup = /তুলে নিল|কুড়িয়ে/.test(lower);
+  const isLookBack = /পিছন ফিরে|ফিরে তাকাল/.test(lower);
+  const isWalking = /হাঁট|রাস্তা|ছুট|যাত্রা|আস|ফের|বেরো|দৌড়|ঘাট|রওনা|walk|run|road/.test(lower);
+  const isRunning = /ছুট|দৌড়|তাড়া|উধাও|পালা|run|rush/.test(lower);
+  const isPhone = /ফোন|কল|কথা বল|লাইভ|মোবাইল|phone|call|mobile/.test(lower);
+  const isCry = /কান্না|চোখের জল|অশ্রু|কাঁদ|cry|tears/.test(lower) || emotion === 'sad';
+  const isArgue = /ঝগড়া|তর্ক|হুমকি|অভিযোগ|রাগ|গালি|argue|shout/.test(lower) || emotion === 'angry';
+  const isCash = /টাকা|পুঁজি|লাখ|কোটি|ব্যবসা|অর্ডার|taka|money|business/.test(lower);
+  const isRain = /বৃষ্টি|ঝড়|rain|storm/.test(lower);
+  const isNight = /রাত|অন্ধকার|night|dark|ভোর/.test(lower);
+
+  const prop = isLiftSack
+    ? 'sack'
+    : isPhone
+      ? 'phone'
+      : isRain
+        ? 'umbrella'
+        : isCash
+          ? 'cash'
+          : isNight
+            ? 'lantern'
+            : isWalking
+              ? 'bag'
+              : 'none';
+
+  const ageStage = /ছোটবেলা|শিশু|খোকা/.test(lower)
+    ? 'child'
+    : /বৃদ্ধ|বয়স হয়েছে|দাদা|নানা/.test(lower)
+      ? 'elder'
+      : /তরুণ|যুবক/.test(lower)
+        ? 'youth'
+        : 'adult';
+
+  const dressContext = /বিয়ে|দাওয়াত|বর|কনে/.test(lower)
+    ? 'wedding'
+    : /কোল্ড\s*স্টোরেজ|গুদাম|শ্রমিক|অফিস|হাসপাতাল/.test(lower)
+      ? 'work'
+      : /বাড়ি|ঘর|উঠান/.test(lower)
+        ? 'home'
+        : 'outside';
+
+  const heroAction = isHug
+    ? 'hug'
+    : isLiftSack
+      ? 'lift_sack'
+      : isStandUp
+        ? 'stand_up'
+        : isPickup
+          ? 'pickup'
+          : isLookBack
+            ? 'look_back'
+            : isRunning
+              ? 'run'
+              : isWalking
+                ? 'walk'
+                : isPhone
+                  ? 'phone'
+                  : isCry
+                    ? 'cry'
+                    : isArgue
+                      ? 'argue'
+                      : emotion === 'happy'
+                        ? 'cheer'
+                        : 'point';
+
+  type ServerArch =
+    | 'hero'
+    | 'mother'
+    | 'girl'
+    | 'child'
+    | 'elder'
+    | 'villain'
+    | 'official'
+    | 'friend'
+    | 'doctor'
+    | 'worker';
+
+  const cast: Array<{
+    archetype: ServerArch;
+    action: string;
+    ageStage: string;
+    dressContext: string;
+    voiceRole: 'male' | 'female' | 'child' | 'elder';
+    fromX: number;
+    toX: number;
+    facing: 1 | -1;
+    isSpeaking: boolean;
+    prop?: string;
+  }> = [
+    {
+      archetype: 'hero',
+      action: heroAction,
+      ageStage,
+      dressContext,
+      voiceRole: ageStage === 'child' ? 'child' : ageStage === 'elder' ? 'elder' : 'male',
+      fromX: isWalking || isRunning ? (index % 2 === 0 ? 0.22 : 0.72) : 0.34,
+      toX: isHug ? 0.44 : isWalking || isRunning ? (index % 2 === 0 ? 0.54 : 0.44) : 0.36,
+      facing: index % 2 === 0 ? 1 : -1,
+      isSpeaking: true,
+      prop,
+    },
+  ];
+
+  if (hasMother) {
+    cast.push({
+      archetype: 'mother',
+      action: isHug ? 'hug' : isCry ? 'cry' : emotion === 'happy' ? 'cheer' : 'wave',
+      ageStage: 'adult',
+      dressContext,
+      voiceRole: 'female',
+      fromX: 0.68,
+      toX: isHug ? 0.56 : 0.64,
+      facing: -1,
+      isSpeaking: false,
+      prop: 'none',
+    });
+  }
+  if (hasVillain) {
+    cast.push({
+      archetype: 'villain',
+      action: isArgue ? 'argue' : isRunning ? 'run' : 'point',
+      ageStage: 'adult',
+      dressContext,
+      voiceRole: 'male',
+      fromX: 0.78,
+      toX: isRunning ? 0.92 : 0.69,
+      facing: -1,
+      isSpeaking: false,
+      prop: isCash ? 'briefcase' : 'none',
+    });
+  }
+  if (hasOfficial) {
+    cast.push({
+      archetype: 'official',
+      action: isPhone ? 'phone' : 'point',
+      ageStage: 'adult',
+      dressContext: 'work',
+      voiceRole: 'male',
+      fromX: 0.22,
+      toX: 0.26,
+      facing: 1,
+      isSpeaking: false,
+      prop: 'briefcase',
+    });
+  }
+  if (hasDoctor) {
+    cast.push({
+      archetype: 'doctor',
+      action: 'point',
+      ageStage: 'adult',
+      dressContext: 'work',
+      voiceRole: 'male',
+      fromX: 0.72,
+      toX: 0.68,
+      facing: -1,
+      isSpeaking: false,
+      prop: 'book',
+    });
+  }
+  if (hasWorker) {
+    cast.push({
+      archetype: 'worker',
+      action: 'lift_sack',
+      ageStage: 'adult',
+      dressContext: 'work',
+      voiceRole: 'male',
+      fromX: 0.14,
+      toX: 0.22,
+      facing: 1,
+      isSpeaking: false,
+      prop: 'sack',
+    });
+  }
+  if (hasGirl) {
+    cast.push({
+      archetype: 'girl',
+      action: isWalking ? 'walk' : emotion === 'happy' ? 'cheer' : 'wave',
+      ageStage: 'youth',
+      dressContext,
+      voiceRole: 'female',
+      fromX: 0.56,
+      toX: isWalking ? 0.64 : 0.58,
+      facing: -1,
+      isSpeaking: false,
+      prop: 'none',
+    });
+  }
+  if (hasChild) {
+    cast.push({
+      archetype: 'child',
+      action: emotion === 'happy' ? 'cheer' : 'walk',
+      ageStage: 'child',
+      dressContext,
+      voiceRole: 'child',
+      fromX: 0.24,
+      toX: 0.31,
+      facing: 1,
+      isSpeaking: false,
+      prop: 'book',
+    });
+  }
+  if (hasElder) {
+    cast.push({
+      archetype: 'elder',
+      action: isCry ? 'sit' : 'point',
+      ageStage: 'elder',
+      dressContext,
+      voiceRole: 'elder',
+      fromX: 0.76,
+      toX: 0.74,
+      facing: -1,
+      isSpeaking: false,
+      prop: 'tea',
+    });
+  }
+  if (hasFriend) {
+    cast.push({
+      archetype: 'friend',
+      action: emotion === 'happy' ? 'cheer' : isWalking ? 'walk' : 'wave',
+      ageStage: 'youth',
+      dressContext,
+      voiceRole: 'male',
+      fromX: 0.82,
+      toX: 0.72,
+      facing: -1,
+      isSpeaking: false,
+      prop: 'none',
+    });
+  }
+
+  // Up to 10 characters when a crowd / group / gathering is described
+  const hasBigCrowd = /সবাই|এলাকার মানুষ|জনগণ|অসংখ্য|ভিড়|গ্রামবাসী|১০\s*জন|বাজারের মানুষ/.test(lower);
+  if (hasBigCrowd) {
+    const pool: ServerArch[] = ['friend', 'worker', 'mother', 'girl', 'elder', 'child', 'official', 'doctor', 'villain'];
+    const targetLen = /১০\s*জন|অসংখ্য|ভিড়|জনগণ/.test(lower) ? 10 : 6;
+    while (cast.length < targetLen) {
+      const idx = cast.length;
+      const arch = pool[idx % pool.length];
+      const slotX = Number((0.12 + (idx / Math.max(1, targetLen - 1)) * 0.76).toFixed(2));
+      cast.push({
+        archetype: arch,
+        action: idx % 2 === 0 ? 'walk' : 'wave',
+        ageStage: arch === 'child' ? 'child' : arch === 'elder' ? 'elder' : 'adult',
+        dressContext,
+        voiceRole: arch === 'mother' || arch === 'girl' ? 'female' : arch === 'child' ? 'child' : arch === 'elder' ? 'elder' : 'male',
+        fromX: Math.max(0.08, slotX - 0.06),
+        toX: slotX,
+        facing: idx < targetLen / 2 ? 1 : -1,
+        isSpeaking: false,
+        prop: 'none',
+      });
+    }
+  }
+
+  return cast.slice(0, 10);
+}
+
+function buildExtendedBanglaArc(
+  cleanTopic: string,
+  region: (typeof BANGLADESH_REGIONS)[number],
+  targetSegments: number
+) {
+  const actHook = [
+    {
+      phase: 'hook' as const,
+      emotion: 'news' as const,
+      sceneIndex: 5,
+      text: `"আমার ছেলেটা ভোর পাঁচটায় বেরোয়, রাত বারোটায় ফেরে—তবু কেন মানুষ ওকে ঠকালো!" — কান্নাজড়িত কণ্ঠে চিৎকার করে উঠলেন ${region.name}-এর মা।`,
+    },
+    {
+      phase: 'hook' as const,
+      emotion: 'angry' as const,
+      sceneIndex: 3,
+      text: `"আপনার নামে পুরো বাজারে বদনাম ছড়িয়ে পড়েছে!" — রাত দুইটায় ফোনে কথাগুলো শুনেই হাত থেকে মোবাইল পড়ে যাওয়ার জোগাড় হলো ${region.name}-এর।`,
+    },
+  ];
+
+  const middlePool = [
+    {
+      phase: 'story' as const,
+      emotion: 'sad' as const,
+      sceneIndex: 4,
+      text: `তিন বছর আগে ${region.city} কাদা-বৃষ্টির রাস্তা ভেঙে রোজ হেঁটে কাজে ছুটত ${region.name}, পকেটে থাকত না দুপুরের খাবারের টাকাও।`,
+    },
+    {
+      phase: 'story' as const,
+      emotion: 'happy' as const,
+      sceneIndex: 0,
+      text: `তবু ছোট বোন ${region.girl} আর বন্ধুদের সাথে নিয়ে রাস্তার কোণে ছোট্ট একটি দোকান আর অনলাইন উদ্যোগ শুরু করেছিল সে।`,
+    },
+    {
+      phase: 'story' as const,
+      emotion: 'romantic' as const,
+      sceneIndex: 7,
+      text: `প্রতিদিন রাতে মা ক্লান্ত ছেলের মাথায় হাত বুলিয়ে বলতেন, "সৎ পথে থেকো বাবা, আল্লাহ ঘামের মূল্য কখনো বৃথা যেতে দেন না।"`,
+    },
+    {
+      phase: 'story' as const,
+      emotion: 'happy' as const,
+      sceneIndex: 6,
+      text: `কয়েকমাসের মধ্যে ক্রেতাদের ভালোবাসায় দোকান জমে উঠল—পাড়ার আরও তিনজন বেকার ছেলে ওদের সাথে কাজে যোগ দিল।`,
+    },
+    {
+      phase: 'story' as const,
+      emotion: 'news' as const,
+      sceneIndex: 1,
+      text: `সকাল থেকে সন্ধ্যা পর্যন্ত সবাই মিলে হাসিমুখে অর্ডার প্যাক করত, প্রতিদিন একটু একটু করে বদলাচ্ছিল সংসারের অবস্থা।`,
+    },
+    {
+      phase: 'story' as const,
+      emotion: 'romantic' as const,
+      sceneIndex: 2,
+      text: `${region.river} নদীর পাড়ে দাঁড়িয়ে ${region.name} বোনকে কথা দিয়েছিল, "আর বেশিদিন না রে, সামনের ঈদে মাকে নতুন শাড়ি দেবই।"`,
+    },
+    {
+      phase: 'story' as const,
+      emotion: 'happy' as const,
+      sceneIndex: 3,
+      text: `সেই স্বপ্নেই রাত জেগে হিসাবের খাতা আর ডিজাইন সাজাত ওরা—${cleanTopic} নিয়ে তৈরি হচ্ছিল বড় এক ভবিষ্যৎ।`,
+    },
+    {
+      phase: 'story' as const,
+      emotion: 'news' as const,
+      sceneIndex: 8,
+      text: `দোকানের সামনে ছোট্ট ছেলেমেয়েরাও দাঁড়িয়ে ওদের ব্যস্ততা দেখত, এলাকার মুরুব্বিরা এসে দোয়া করে যেতেন প্রতিদিন।`,
+    },
+    {
+      phase: 'story' as const,
+      emotion: 'sad' as const,
+      sceneIndex: 5,
+      text: `কিন্তু ওদের এই নিরলস উন্নতি আর মানুষের ভালোবাসা একদমই সহ্য হচ্ছিল না বাজারের এক ঈর্ষাকাতর দালালের।`,
+    },
+    {
+      phase: 'twist' as const,
+      emotion: 'angry' as const,
+      sceneIndex: 6,
+      text: `একদিন চতুর সেই দালাল ও এক অসৎ পার্টনার মিলে গোপনে নকল মাল মিশিয়ে দিল—আর দোষ চাপাল ${region.name}-এর ঘাড়ে!`,
+    },
+    {
+      phase: 'twist' as const,
+      emotion: 'sad' as const,
+      sceneIndex: 4,
+      text: `মুহূর্তেই ঝড় নেমে এলো! বৃষ্টি ভেজা সন্ধ্যায় একের পর এক ক্রেতা ফোন করে ক্ষোভ ঝাড়তে লাগলেন—দোকানের সামনে জমে গেল ভিড়।`,
+    },
+    {
+      phase: 'twist' as const,
+      emotion: 'angry' as const,
+      sceneIndex: 0,
+      text: `দালাল রাস্তায় দাঁড়িয়ে আঙুল তুলে হাসতে হাসতে বলল, "দেখছো, বড় ব্যবসায়ী সাজতে আসছিল—আজ সব শেষ হয়ে গেল!"`,
+    },
+    {
+      phase: 'twist' as const,
+      emotion: 'sad' as const,
+      sceneIndex: 2,
+      text: `${region.river} নদীর ঘাটে একা বসে চোখের জল মুছছিল ${region.name}, আর পাওনাদাররা ঘরের দরজায় এসে কড়া নাড়ছিল।`,
+    },
+    {
+      phase: 'twist' as const,
+      emotion: 'romantic' as const,
+      sceneIndex: 7,
+      text: `সেই চরম দুর্দিনে মা নিজের শেষ জমানো সোনার বালা খুলে হাতে তুলে দিয়ে বললেন, "ভয় পাস না, মানুষের পাওনা আগে শোধ কর!"`,
+    },
+    {
+      phase: 'twist' as const,
+      emotion: 'news' as const,
+      sceneIndex: 3,
+      text: `হঠাৎ বোন ${region.girl} দৌড়ে এসে জানাল—দোকানের পুরোনো সিসিটিভি ক্যামেরা আর ডিজিটাল ডেলিভারি রসিদ সব ফোনেই সেভ আছে!`,
+    },
+    {
+      phase: 'twist' as const,
+      emotion: 'news' as const,
+      sceneIndex: 1,
+      text: `সিসিটিভি ভিডিওতে স্পষ্ট দেখা গেল—রাতের অন্ধকারে কে চুরি করে চালান বদলেছে! মুহূর্তেই আসল সত্য বেরিয়ে এলো।`,
+    },
+    {
+      phase: 'lesson' as const,
+      emotion: 'news' as const,
+      sceneIndex: 6,
+      text: `পরদিন সকালে পুলিশ অফিসার ও এলাকার মুরুব্বিরা এসে পুরো ফুটেজ দেখলেন—দালাল আর মুখ লুকানোর জায়গা পেল না!`,
+    },
+    {
+      phase: 'lesson' as const,
+      emotion: 'happy' as const,
+      sceneIndex: 1,
+      text: `${region.name} ফেসবুক লাইভে এসে সবার সামনে সত্যিটা তুলে ধরল, এবং প্রতিটি ক্ষতিগ্রস্ত ক্রেতার কাছে ক্ষমা চেয়ে নতুন পণ্য পাঠাল।`,
+    },
+    {
+      phase: 'lesson' as const,
+      emotion: 'happy' as const,
+      sceneIndex: 8,
+      text: `তার এই সৎ সাহস আর নিঃস্বার্থ দায়িত্ববোধ দেখে সারাদেশের মানুষ পাশে দাঁড়াল—পুরনো অর্ডারের চেয়ে দশগুণ বেশি অর্ডার আসতে লাগল!`,
+    },
+    {
+      phase: 'lesson' as const,
+      emotion: 'happy' as const,
+      sceneIndex: 9,
+      text: `দুই বছর পর আজ ${region.city} নিজের বড় শোরুম আর ডিজিটাল স্টুডিও গড়ে তুলেছে সে, যেখানে কাজ করছে বিশজন মানুষ।`,
+    },
+    {
+      phase: 'lesson' as const,
+      emotion: 'romantic' as const,
+      sceneIndex: 7,
+      text: `প্রথম মাসের বড় লাভের টাকা দিয়ে মায়ের হাতে নতুন শাড়ি আর বাবার ওষুধ তুলে দেওয়ার মুহূর্তে পুরো ঘরে আনন্দাশ্রু ঝরছিল।`,
+    },
+    {
+      phase: 'lesson' as const,
+      emotion: 'happy' as const,
+      sceneIndex: 0,
+      text: `এলাকার ছোট ছোট বাচ্চারাও এখন ${region.name}-এর কাছে এসে শেখে কীভাবে সততা আর পরিশ্রমে নিজের স্বপ্ন গড়তে হয়।`,
+    },
+    {
+      phase: 'lesson' as const,
+      emotion: 'news' as const,
+      sceneIndex: 3,
+      text: `আজ ${cleanTopic} শুধু একটি গল্প নয়, হাজারো তরুণ-তরুণীর ঘুরে দাঁড়ানোর জীবন্ত অনুপ্রেরণা হয়ে দাঁড়িয়েছে।`,
+    },
+    {
+      phase: 'lesson' as const,
+      emotion: 'happy' as const,
+      sceneIndex: 2,
+      text: `যারা একদিন ওকে নিয়ে উপহাস করত, আজ তারাই গর্ব করে বলে—"সত্যিকারের যোদ্ধা কখনো পরিস্থিতির কাছে হার মানে না!"`,
+    },
+    {
+      phase: 'lesson' as const,
+      emotion: 'romantic' as const,
+      sceneIndex: 8,
+      text: `রাতের অন্ধকার যত গভীরই হোক, পরিশ্রমী মানুষের জন্য সৃষ্টিকর্তা ঠিকই নতুন সূর্যোদয় লিখে রাখেন।`,
+    },
+    {
+      phase: 'lesson' as const,
+      emotion: 'happy' as const,
+      sceneIndex: 9,
+      text: `বন্ধুরা, বিপদ এলে হাল ছাড়বেন না—সততা আর ধৈর্য সাথে রাখলে বিজয় আপনারই হবে! গল্পটি ভালো লাগলে শেয়ার করে সবার কাছে পৌঁছে দিন।`,
+    },
+  ];
+
+  // Combine seamlessly to match exact targetSegments (from 4 segments at 30s up to 34 segments at 8 min)
+  const segments: Array<{
+    phase: 'hook' | 'story' | 'twist' | 'lesson';
+    emotion: 'happy' | 'sad' | 'angry' | 'news' | 'romantic';
+    sceneIndex: number;
+    text: string;
+  }> = [actHook[0]];
+
+  const remaining = Math.max(3, targetSegments - 1);
+  if (remaining <= middlePool.length) {
+    // Pick evenly spaced beats across story -> twist -> lesson so short and medium durations always have complete arc!
+    for (let i = 0; i < remaining; i++) {
+      const idx = Math.min(
+        middlePool.length - 1,
+        Math.round((i / Math.max(1, remaining - 1)) * (middlePool.length - 1))
+      );
+      segments.push(middlePool[idx]);
+    }
+  } else {
+    segments.push(actHook[1]);
+    for (const seg of middlePool) {
+      if (segments.length >= targetSegments) break;
+      segments.push(seg);
+    }
+    let extra = 0;
+    while (segments.length < targetSegments) {
+      const filler = [
+        {
+          phase: 'story' as const,
+          emotion: 'happy' as const,
+          sceneIndex: (extra + 2) % 10,
+          text: `${region.city} বাজারজুড়ে এখন ${region.name} আর ${region.girl}-এর ${cleanTopic} সবার মুখে মুখে, নতুন নতুন মানুষ স্বপ্ন দেখছে ওদের দেখে।`,
+        },
+        {
+          phase: 'twist' as const,
+          emotion: 'news' as const,
+          sceneIndex: (extra + 5) % 10,
+          text: `প্রতিটি কঠিন পরীক্ষাই ওদের আরও শক্তিশালী করে তুলছিল—হিসাবের খাতা আর ডিজিটাল প্রমাণ সবসময় পরিষ্কার রাখত তারা।`,
+        },
+        {
+          phase: 'lesson' as const,
+          emotion: 'romantic' as const,
+          sceneIndex: (extra + 7) % 10,
+          text: `মায়ের মুখে হাসি আর সাধারণ মানুষের ভালোবাসাই ছিল ${region.name}-এর জীবনের সবচেয়ে বড় পুরস্কার।`,
+        },
+      ][extra % 3];
+      segments.splice(Math.max(2, segments.length - 2), 0, filler);
+      extra++;
+    }
+  }
+
+  return segments.slice(0, targetSegments);
+}
+
+function buildLocalFallbackStory(topic: string, durationSec = 150) {
   const cleanTopic = topic.trim() || 'পরিশ্রম ও সফলতার গল্প';
   const region = BANGLADESH_REGIONS[Math.floor(Math.random() * BANGLADESH_REGIONS.length)];
   const variant = (fallbackStoryCursor++ + Math.floor(Math.random() * 4)) % 4;
+  const visualSeed = (Date.now() % 1000000) + Math.floor(Math.random() * 99999);
+  const targetSegments = Math.max(4, Math.min(34, Math.round(durationSec / 14)));
+
+  if (targetSegments > 10 || targetSegments <= 6) {
+    const segs = buildExtendedBanglaArc(cleanTopic, region, targetSegments);
+    return {
+      title: `🔥 ${cleanTopic} — ${region.city} এক যোদ্ধার পূর্ণাঙ্গ জীবনকাহিনি!`,
+      caption: `শেষ পর্যন্ত দেখলে চোখে পানি চলে আসবে...\n"${cleanTopic}" গল্পের কোন অংশটা আপনার সবচেয়ে ভালো লাগল? কমেন্টে জানান!`,
+      hashtags: [
+        '#Bangladesh',
+        '#BanglaGolpo',
+        '#EmotionalStory',
+        '#Entirebazar',
+        '#ViralVideo',
+        '#FacebookReels',
+        '#SuccessStory',
+        '#EntireCreator',
+      ],
+      visualSeed,
+      segments: segs.map((s, idx) => ({
+        ...s,
+        directorCue: {
+          stageCast: inferStageCastFromSegment(s.text, s.emotion, idx),
+        },
+      })),
+    };
+  }
 
   if (variant === 1) {
     return {
@@ -923,6 +1501,7 @@ function buildLocalFallbackStory(topic: string) {
         '#RealStory',
         '#EntireCreator',
       ],
+      visualSeed,
       segments: [
         {
           phase: 'hook',
@@ -1002,6 +1581,7 @@ function buildLocalFallbackStory(topic: string) {
         '#FacebookReels',
         '#SuccessMindset',
       ],
+      visualSeed,
       segments: [
         {
           phase: 'hook',
@@ -1075,6 +1655,7 @@ function buildLocalFallbackStory(topic: string) {
         '#ReelsBangladesh',
         '#YouthPower',
       ],
+      visualSeed,
       segments: [
         {
           phase: 'hook',
@@ -1148,6 +1729,7 @@ function buildLocalFallbackStory(topic: string) {
       '#SuccessStory',
       '#EntireCreator',
     ],
+    visualSeed,
     segments: [
       {
         phase: 'hook',
@@ -1992,10 +2574,11 @@ export function registerEntireCreatorApi(app: express.Express): void {
     }
   });
 
-  // Generate 2-3 minute emotional story (with Language/Dialect + AI Director cues)
+  // Generate flexible 30s to 8-minute (480s) story with dynamic multi-character choreography & visualSeed
   app.post('/api/generate-story', async (req, res) => {
     const rawTopic = typeof req.body?.topic === 'string' ? req.body.topic.trim() : '';
-    const durationSec = Math.min(180, Math.max(30, Number(req.body?.durationSec || 150)));
+    const durationSec = Math.min(480, Math.max(30, Number(req.body?.durationSec || 150)));
+    const targetSegments = Math.max(4, Math.min(34, Math.round(durationSec / 14)));
     const languageRegion =
       typeof req.body?.languageRegion === 'string' &&
       REGION_LANGUAGE_SERVER_MAP[req.body.languageRegion]
@@ -2011,6 +2594,9 @@ export function registerEntireCreatorApi(app: express.Express): void {
       return;
     }
 
+    const freshVisualSeed =
+      (Date.now() % 1000000) + Math.floor(Math.random() * 89999 + 10000);
+
     const decorateWithDirector = (
       story: ReturnType<typeof buildLocalFallbackStory>
     ) => {
@@ -2020,43 +2606,62 @@ export function registerEntireCreatorApi(app: express.Express): void {
 
       return {
         ...story,
-        segments: story.segments.map((seg, idx) => ({
-          ...seg,
-          directorCue: {
-            camera:
-              idx === 0 || seg.phase === 'twist'
-                ? 'zoom_in'
-                : seg.emotion === 'angry'
-                  ? 'shake'
-                  : idx % 2 === 0
-                    ? 'pan_left'
-                    : 'zoom_out',
-            effect:
-              wantHorror
-                ? 'horror_flicker'
-                : wantCry || seg.emotion === 'sad'
-                  ? idx >= 2
-                    ? 'tears'
-                    : 'rain'
-                  : wantFunny || seg.emotion === 'happy'
-                    ? 'sparkles'
-                    : seg.phase === 'twist'
-                      ? 'spotlight'
-                      : 'none',
-            musicCue: wantHorror
-              ? 'horror'
-              : wantCry
-                ? 'cry'
-                : wantFunny
-                  ? 'funny'
-                  : 'ambient',
-          },
-        })),
+        visualSeed: story.visualSeed || freshVisualSeed,
+        segments: story.segments.map((seg, idx) => {
+          const existingCue = (seg as { directorCue?: Record<string, unknown> }).directorCue;
+          const inferredCast = inferStageCastFromSegment(seg.text, seg.emotion, idx);
+          const cinemaMeta = inferCinemaDirectorMeta(seg.text, seg.emotion, seg.phase, idx);
+          return {
+            ...seg,
+            directorCue: {
+              camera:
+                existingCue?.camera ||
+                (idx === 0 || seg.phase === 'twist'
+                  ? 'zoom_in'
+                  : seg.emotion === 'angry'
+                    ? 'shake'
+                    : idx % 2 === 0
+                      ? 'pan_left'
+                      : 'zoom_out'),
+              cameraAngle: existingCue?.cameraAngle || cinemaMeta.cameraAngle,
+              placeType: existingCue?.placeType || cinemaMeta.placeType,
+              lightingMood: existingCue?.lightingMood || cinemaMeta.lightingMood,
+              uniqueEffect: existingCue?.uniqueEffect || cinemaMeta.uniqueEffect,
+              sfx: existingCue?.sfx || cinemaMeta.sfx,
+              effect:
+                existingCue?.effect ||
+                (wantHorror
+                  ? 'horror_flicker'
+                  : wantCry || seg.emotion === 'sad'
+                    ? idx >= 2
+                      ? 'tears'
+                      : 'rain'
+                    : wantFunny || seg.emotion === 'happy'
+                      ? 'sparkles'
+                      : seg.phase === 'twist'
+                        ? 'spotlight'
+                        : 'none'),
+              musicCue:
+                existingCue?.musicCue ||
+                (wantHorror
+                  ? 'horror'
+                  : wantCry
+                    ? 'cry'
+                    : wantFunny
+                      ? 'funny'
+                      : 'ambient'),
+              stageCast:
+                Array.isArray(existingCue?.stageCast) && existingCue.stageCast.length > 0
+                  ? existingCue.stageCast
+                  : inferredCast,
+            },
+          };
+        }),
       };
     };
 
     if (!ai) {
-      res.json(decorateWithDirector(buildLocalFallbackStory(rawTopic)));
+      res.json(decorateWithDirector(buildLocalFallbackStory(rawTopic, durationSec)));
       return;
     }
 
@@ -2065,95 +2670,220 @@ export function registerEntireCreatorApi(app: express.Express): void {
       BANGLADESH_REGIONS[Math.floor(Math.random() * BANGLADESH_REGIONS.length)];
     const storyModels = ['gemini-3.5-flash-lite', 'gemini-helium'];
 
+    const segmentSchema = {
+      type: 'object',
+      properties: {
+        phase: {
+          type: 'string',
+          enum: ['hook', 'story', 'twist', 'lesson'],
+        },
+        emotion: {
+          type: 'string',
+          enum: ['happy', 'sad', 'angry', 'news', 'romantic'],
+        },
+        sceneIndex: { type: 'integer' },
+        text: { type: 'string' },
+        directorCue: {
+          type: 'object',
+          properties: {
+            camera: {
+              type: 'string',
+              enum: ['none', 'zoom_in', 'zoom_out', 'pan_left', 'pulse', 'shake'],
+            },
+            cameraAngle: {
+              type: 'string',
+              enum: ['normal', 'closeup_face', 'top_view', 'side_view', 'wide_road'],
+            },
+            placeType: {
+              type: 'string',
+              enum: ['bari', 'rasta', 'dokan', 'bazar', 'jongol', 'cold_storage', 'khet', 'nodi', 'school', 'hospital', 'office'],
+            },
+            lightingMood: {
+              type: 'string',
+              enum: ['day', 'golden_hour', 'night', 'rain_storm'],
+            },
+            uniqueEffect: {
+              type: 'string',
+              enum: ['none', 'shadow_cry', 'mirror_cry', 'memory_bw', 'time_freeze', 'single_person_rain', 'love_flowers', 'farewell_leaves', 'two_worlds', 'photo_water', 'mud_footprints'],
+            },
+            sfx: {
+              type: 'string',
+              enum: ['none', 'door', 'footsteps', 'rain', 'truck', 'crowd'],
+            },
+            effect: {
+              type: 'string',
+              enum: ['none', 'tears', 'rain', 'horror_flicker', 'spotlight', 'sparkles'],
+            },
+            musicCue: {
+              type: 'string',
+              enum: ['ambient', 'cry', 'horror', 'funny'],
+            },
+            stageCast: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  archetype: {
+                    type: 'string',
+                    enum: ['hero', 'mother', 'girl', 'child', 'elder', 'villain', 'official', 'friend', 'doctor', 'worker'],
+                  },
+                  action: {
+                    type: 'string',
+                    enum: ['idle', 'walk', 'run', 'wave', 'sit', 'stand_up', 'write', 'cheer', 'cry', 'argue', 'phone', 'point', 'hug', 'lift_sack', 'pickup', 'look_back'],
+                  },
+                  ageStage: {
+                    type: 'string',
+                    enum: ['child', 'youth', 'adult', 'elder'],
+                  },
+                  dressContext: {
+                    type: 'string',
+                    enum: ['home', 'outside', 'wedding', 'work'],
+                  },
+                  voiceRole: {
+                    type: 'string',
+                    enum: ['male', 'female', 'child', 'elder'],
+                  },
+                  fromX: { type: 'number' },
+                  toX: { type: 'number' },
+                  facing: { type: 'integer' },
+                  isSpeaking: { type: 'boolean' },
+                  prop: {
+                    type: 'string',
+                    enum: ['none', 'phone', 'umbrella', 'briefcase', 'cash', 'book', 'tea', 'lantern', 'bag', 'sack', 'photo', 'flower'],
+                  },
+                },
+                required: ['archetype', 'action'],
+              },
+            },
+          },
+        },
+      },
+      required: ['phase', 'emotion', 'sceneIndex', 'text'],
+    };
+
+    const storyResponseFormat = {
+      type: 'text' as const,
+      mime_type: 'application/json' as const,
+      schema: {
+        type: 'object',
+        properties: {
+          title: { type: 'string' },
+          caption: { type: 'string' },
+          hashtags: { type: 'array', items: { type: 'string' } },
+          segments: {
+            type: 'array',
+            items: segmentSchema,
+          },
+        },
+        required: ['title', 'caption', 'hashtags', 'segments'],
+      },
+    };
+
+    const directorRule = aiDirector
+      ? ` AI DIRECTOR MODE ON (${directorMood || 'Cinematic emotional direction'}): Set exact placeType (bari=house, dokan=shop, rasta=road/rickshaw, jongol=jungle/forest, bazar=market, cold_storage, khet=field, nodi=river, school, hospital, office), lightingMood, cameraAngle, uniqueEffect, sfx, and stageCast (1-10 active characters depending on script—2 if two talk, up to 10 if crowd/market/village) with full-body actions (walk, run, sit, stand_up, hug, lift_sack, pickup, look_back, cry, argue, cheer). First segment MUST be an intense 3-second scroll-stopping hook, and final segment MUST deliver a surprising emotional twist for comments/shares!`
+      : ' Include placeType, lightingMood, sfx, and stageCast (1-10 characters matching the script). First segment MUST hook viewers in 3 seconds, and final segment MUST include an unforgettable twist!';
+
     for (const modelName of storyModels) {
       if (Date.now() < (modelCooldownUntil[modelName] || 0)) {
         continue;
       }
       try {
-        const directorRule = aiDirector
-          ? ` AI DIRECTOR MODE ON (${directorMood || 'Cinematic emotional direction'}): Assign each segment dynamic camera movement ("zoom_in" for close-up tension/tears, "zoom_out", "pan_left", "pulse", "shake"), visual effect ("tears", "rain", "horror_flicker", "spotlight", "sparkles", "none"), and musicCue ("cry", "horror", "funny", "ambient").`
-          : '';
+        if (targetSegments <= 16) {
+          const interaction = await withTimeout(
+            ai.interactions.create({
+              model: modelName,
+              store: false,
+              generation_config: { thinking_level: 'low' },
+              system_instruction:
+                'You are an elite viral short-drama & YouTube storytelling director & screenwriter. ' +
+                `LANGUAGE/DIALECT REQUIREMENT: ${regionMeta.scriptPrompt} ` +
+                `Write EXACTLY ${targetSegments} rich spoken Bangla segments (~24 to 34 words EACH) spanning the complete ${durationSec}-second story from hook -> story -> twist -> emotional climax -> lesson. ` +
+                'STRICT QUALITY RULES: Never open with clichés like "একটা কথা কি জানেন?". Open IMMEDIATELY inside gripping dialogue or tension. ' +
+                'Vary sceneIndex (0-9) cleanly across scenes. Use ONLY emotion values: "happy", "sad", "angry", "news", "romantic".' +
+                directorRule,
+              input: `Topic: "${rawTopic}"\nLanguage/Dialect: ${regionMeta.scriptPrompt}\nVariation Seed: ${variationSeed}.\nRegional Vibe: ${preferredRegion.city} ${preferredRegion.river}.\nTarget Duration: ${durationSec}s (${targetSegments} scenes).\nReturn Title, 2-3 line Caption, Hashtags array, and ${targetSegments} segments.`,
+              response_format: storyResponseFormat,
+            }),
+            20000,
+            `${modelName} story timeout`
+          );
 
-        const interaction = await withTimeout(
-          ai.interactions.create({
-            model: modelName,
-            store: false,
-            generation_config: { thinking_level: 'low' },
-            system_instruction:
-              'You are an elite viral short-drama & YouTube storytelling director & screenwriter. ' +
-              `LANGUAGE/DIALECT REQUIREMENT: ${regionMeta.scriptPrompt} ` +
-              'Write 8 to 10 razor-sharp spoken segments (~22 to 32 words EACH) so every 10-12 seconds triggers a brand-new visual scene & beat. ' +
-              'STRICT QUALITY RULES: Never open with clichés like "একটা কথা কি জানেন?". Open IMMEDIATELY inside gripping dialogue or tension. ' +
-              'Cycle cleanly across varied sceneIndex (0-9). Use ONLY emotion values: "happy", "sad", "angry", "news", "romantic".' +
-              directorRule,
-            input: `Topic: "${rawTopic}"\nLanguage/Dialect: ${regionMeta.scriptPrompt}\nVariation Seed: ${variationSeed}.\nRegional Vibe: ${preferredRegion.city} ${preferredRegion.river}.\nTarget Duration: ${durationSec}s across high-retention beats.\nReturn crisp Title, 2-3 line Caption, Hashtags array, and segments with phase, emotion, sceneIndex, text, and directorCue.`,
-            response_format: {
-              type: 'text',
-              mime_type: 'application/json',
-              schema: {
-                type: 'object',
-                properties: {
-                  title: { type: 'string' },
-                  caption: { type: 'string' },
-                  hashtags: { type: 'array', items: { type: 'string' } },
-                  segments: {
-                    type: 'array',
-                    items: {
-                      type: 'object',
-                      properties: {
-                        phase: {
-                          type: 'string',
-                          enum: ['hook', 'story', 'twist', 'lesson'],
-                        },
-                        emotion: {
-                          type: 'string',
-                          enum: ['happy', 'sad', 'angry', 'news', 'romantic'],
-                        },
-                        sceneIndex: { type: 'integer' },
-                        text: { type: 'string' },
-                        directorCue: {
-                          type: 'object',
-                          properties: {
-                            camera: {
-                              type: 'string',
-                              enum: ['none', 'zoom_in', 'zoom_out', 'pan_left', 'pulse', 'shake'],
-                            },
-                            effect: {
-                              type: 'string',
-                              enum: [
-                                'none',
-                                'tears',
-                                'rain',
-                                'horror_flicker',
-                                'spotlight',
-                                'sparkles',
-                              ],
-                            },
-                            musicCue: {
-                              type: 'string',
-                              enum: ['ambient', 'cry', 'horror', 'funny'],
-                            },
-                          },
-                        },
-                      },
-                      required: ['phase', 'emotion', 'sceneIndex', 'text'],
-                    },
-                  },
-                },
-                required: ['title', 'caption', 'hashtags', 'segments'],
-              },
-            },
-          }),
-          15500,
-          `${modelName} story timeout`
-        );
+          const rawJson = interaction.output_text?.trim();
+          if (rawJson) {
+            const parsed = JSON.parse(rawJson);
+            if (Array.isArray(parsed?.segments) && parsed.segments.length >= Math.max(3, targetSegments - 2)) {
+              res.json(decorateWithDirector({ ...parsed, visualSeed: freshVisualSeed }));
+              return;
+            }
+          }
+        } else {
+          // 4 to 8 minutes (17 to 34 segments): Two-Act generation for a rich, full-length cohesive story
+          const act1Count = Math.ceil(targetSegments / 2);
+          const act2Count = targetSegments - act1Count;
 
-        const rawJson = interaction.output_text?.trim();
-        if (rawJson) {
-          const parsed = JSON.parse(rawJson);
-          if (Array.isArray(parsed?.segments) && parsed.segments.length > 0) {
-            res.json(parsed);
-            return;
+          const act1Interaction = await withTimeout(
+            ai.interactions.create({
+              model: modelName,
+              store: false,
+              generation_config: { thinking_level: 'low' },
+              system_instruction:
+                'You are an elite Bangladeshi drama screenwriter writing PART 1 of a long, gripping story. ' +
+                `LANGUAGE/DIALECT REQUIREMENT: ${regionMeta.scriptPrompt} ` +
+                `Write EXACTLY ${act1Count} vivid spoken segments (~26 to 34 words EACH) covering the Hook, main characters' lives, struggles, and rising conflict up to a dramatic cliffhanger. ` +
+                'Keep sceneIndex varied (0-9) and include stageCast for every scene.' +
+                directorRule,
+              input: `Topic: "${rawTopic}"\nVariation Seed: ${variationSeed}.\nRegional Vibe: ${preferredRegion.city} ${preferredRegion.river}.\nWrite Title, Caption, Hashtags, and Act 1 (${act1Count} segments). Do NOT conclude the story yet.`,
+              response_format: storyResponseFormat,
+            }),
+            24000,
+            `${modelName} act1 timeout`
+          );
+
+          const act1Raw = act1Interaction.output_text?.trim();
+          if (act1Raw) {
+            const act1Parsed = JSON.parse(act1Raw);
+            const act1Segs = Array.isArray(act1Parsed?.segments) ? act1Parsed.segments : [];
+            if (act1Segs.length >= 6) {
+              const lastSummary = act1Segs
+                .slice(-3)
+                .map((s: { text?: string }) => s.text || '')
+                .join(' ');
+
+              const act2Interaction = await withTimeout(
+                ai.interactions.create({
+                  model: modelName,
+                  store: false,
+                  generation_config: { thinking_level: 'low' },
+                  system_instruction:
+                    'You are writing PART 2 (Climax, Resolution & Heart-Touching Lesson) continuing the exact same characters and story from Part 1. ' +
+                    `LANGUAGE/DIALECT REQUIREMENT: ${regionMeta.scriptPrompt} ` +
+                    `Write EXACTLY ${act2Count} rich spoken segments (~26 to 34 words EACH) continuing seamlessly without repeating Part 1, delivering the twist payoff, victory/justice, and strong emotional ending.` +
+                    directorRule,
+                  input: `Topic: "${rawTopic}"\nStory Title: "${act1Parsed.title || rawTopic}"\nPart 1 ended with: "${lastSummary}"\nContinue with EXACTLY ${act2Count} segments (phase mainly "twist" then "lesson").`,
+                  response_format: storyResponseFormat,
+                }),
+                24000,
+                `${modelName} act2 timeout`
+              );
+
+              const act2Raw = act2Interaction.output_text?.trim();
+              if (act2Raw) {
+                const act2Parsed = JSON.parse(act2Raw);
+                const act2Segs = Array.isArray(act2Parsed?.segments) ? act2Parsed.segments : [];
+                if (act2Segs.length >= 5) {
+                  res.json(
+                    decorateWithDirector({
+                      title: act1Parsed.title || `${rawTopic} — পূর্ণাঙ্গ গল্প`,
+                      caption: act1Parsed.caption || act2Parsed.caption || '',
+                      hashtags: act1Parsed.hashtags || [],
+                      visualSeed: freshVisualSeed,
+                      segments: [...act1Segs, ...act2Segs].slice(0, targetSegments),
+                    })
+                  );
+                  return;
+                }
+              }
+            }
           }
         }
       } catch (err) {
@@ -2161,7 +2891,7 @@ export function registerEntireCreatorApi(app: express.Express): void {
       }
     }
 
-    res.json(decorateWithDirector(buildLocalFallbackStory(rawTopic)));
+    res.json(decorateWithDirector(buildLocalFallbackStory(rawTopic, durationSec)));
   });
 
   // Connect Facebook Page by Token (calls v19.0 /me/accounts with fallback to /me for Page Tokens)
@@ -3951,7 +4681,11 @@ export function registerEntireCreatorApi(app: express.Express): void {
       title: (typeof req.body?.title === 'string' ? req.body.title : 'Scheduled Video').slice(0, 140),
       description: typeof req.body?.description === 'string' ? req.body.description : '',
       hashtags: typeof req.body?.hashtags === 'string' ? req.body.hashtags : '',
-      aspectRatio: (req.body?.aspectRatio === '16:9' ? '16:9' : '9:16') as '9:16' | '16:9',
+      aspectRatio: (req.body?.aspectRatio === '16:9'
+        ? '16:9'
+        : req.body?.aspectRatio === '4:5'
+          ? '4:5'
+          : '9:16') as '9:16' | '16:9' | '4:5',
       extension: ext,
       videoPath: storedVideoPath,
       platforms: {
@@ -4012,9 +4746,12 @@ export function registerEntireCreatorApi(app: express.Express): void {
     res.json({ ok: true });
   });
 
-  // 4. AI Script Writer ("গল্প লিখে দাও")
+  // 4. AI Script Writer ("গল্প লিখে দাও") — supports 30s to 8 minutes (480s)
   app.post('/api/ai/write-story', async (req, res) => {
     const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : '';
+    const durationSec = Math.min(480, Math.max(30, Number(req.body?.durationSec || 120)));
+    const targetWords = Math.max(65, Math.min(1080, Math.round((durationSec / 60) * 125)));
+    const targetMinLabel = `${Math.round((durationSec / 60) * 10) / 10} মিনিট`;
     const languageRegion =
       typeof req.body?.languageRegion === 'string' &&
       REGION_LANGUAGE_SERVER_MAP[req.body.languageRegion]
@@ -4030,6 +4767,14 @@ export function registerEntireCreatorApi(app: express.Express): void {
     const buildFallbackWritten = () => {
       const wantHorror = /ভূত|horror|ভয়|রাত/i.test(prompt);
       const wantComedy = /হাসি|মজা|comedy|funny/i.test(prompt);
+      if (durationSec >= 180) {
+        const longStory = buildLocalFallbackStory(prompt, durationSec);
+        return {
+          title: longStory.title,
+          fullScriptText: longStory.segments.map((s) => s.text).join('\n'),
+          emotion: wantHorror ? 'news' : wantComedy ? 'happy' : 'sad',
+        };
+      }
       const lines = wantHorror
         ? [
             'রাত ঠিক দুইটা—হঠাৎ দরজায় তিনবার নক পড়ল, অথচ বাইরে ঘুটঘুটে অন্ধকারে কেউ নেই!',
@@ -4051,9 +4796,10 @@ export function registerEntireCreatorApi(app: express.Express): void {
               'মাঝপথে কঠিন বিপদ এলেও বিশ্বাস হারায়নি এক মুহূর্তের জন্য, প্রতিটি বাধাকেই বানিয়েছে সিঁড়ি।',
               'আজ পুরো এলাকার মানুষ তার সাফল্যে গর্বিত—মনে রাখবেন, সৎ পরিশ্রম কখনোই বৃথা যায় না!',
             ];
+      const baseCount = Math.max(3, Math.min(lines.length, Math.round(durationSec / 25)));
       return {
-        title: `${prompt.slice(0, 55)} — স্পেশাল স্ক্রিপ্ট`,
-        fullScriptText: lines.join(' '),
+        title: `${prompt.slice(0, 55)} (${targetMinLabel})`,
+        fullScriptText: lines.slice(0, baseCount).join('\n'),
         emotion: wantHorror ? 'news' : wantComedy ? 'happy' : 'sad',
       };
     };
@@ -4070,9 +4816,9 @@ export function registerEntireCreatorApi(app: express.Express): void {
           store: false,
           generation_config: { thinking_level: 'low' },
           system_instruction:
-            `You are a fast creative scriptwriter. Write in ${regionMeta.scriptPrompt} ` +
-            'Produce an engaging, punchy spoken script ready for voice-over and Reels video (140 to 240 words, vivid dialogue quotes, clear hook & payoff). Return JSON.',
-          input: `User Request: "${prompt}"\nLanguage/Dialect: ${regionMeta.scriptPrompt}`,
+            `You are a fast creative Bangla screenwriter. Write in ${regionMeta.scriptPrompt} ` +
+            `Produce a complete, engaging spoken voice-over script of approximately ${targetWords} Bangla words (matched for a ${targetMinLabel} video), split into short punchy lines separated by newlines, with vivid dialogue quotes, rich characters walking/acting, twist, and clear emotional payoff. Return JSON.`,
+          input: `User Request: "${prompt}"\nTarget Duration: ${durationSec} seconds (~${targetWords} words)\nLanguage/Dialect: ${regionMeta.scriptPrompt}`,
           response_format: {
             type: 'text',
             mime_type: 'application/json',
@@ -4090,7 +4836,7 @@ export function registerEntireCreatorApi(app: express.Express): void {
             },
           },
         }),
-        14000,
+        22000,
         'write-story timeout'
       );
 

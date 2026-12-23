@@ -18,6 +18,7 @@ interface ScriptLibraryAndAiModalProps {
     title: string;
     emotion?: EmotionId;
     goToVideo?: boolean;
+    durationSec?: number;
   }) => void;
 }
 
@@ -33,6 +34,7 @@ export function ScriptLibraryAndAiModal({
     if (isOpen) setTab(initialTab);
   }, [isOpen, initialTab]);
   const [aiPrompt, setAiPrompt] = useState<string>('আমাকে একটা ভূতের গল্প দাও');
+  const [durationSec, setDurationSec] = useState<number>(120);
   const [isWriting, setIsWriting] = useState<boolean>(false);
   const [aiError, setAiError] = useState<string | null>(null);
   const [generatedDraft, setGeneratedDraft] = useState<{
@@ -73,7 +75,7 @@ export function ScriptLibraryAndAiModal({
       const res = await fetch('/api/ai/write-story', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ prompt: aiPrompt.trim(), languageRegion }),
+        body: JSON.stringify({ prompt: aiPrompt.trim(), languageRegion, durationSec }),
       });
       const json = (await res.json()) as {
         title?: string;
@@ -214,6 +216,32 @@ export function ScriptLibraryAndAiModal({
                     </button>
                   ))}
                 </div>
+
+                <div className="mt-3 flex flex-wrap items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50/70 p-2.5">
+                  <span className="mr-1 text-xs font-bold text-slate-700">সময়:</span>
+                  {([
+                    { sec: 30, label: '৩০ সে.' },
+                    { sec: 60, label: '১ মি.' },
+                    { sec: 120, label: '২ মি.' },
+                    { sec: 180, label: '৩ মি.' },
+                    { sec: 300, label: '৫ মি.' },
+                    { sec: 420, label: '৭ মি.' },
+                    { sec: 480, label: '৮ মি.' },
+                  ]).map((d) => (
+                    <button
+                      key={d.sec}
+                      type="button"
+                      onClick={() => setDurationSec(d.sec)}
+                      className={`font-mono-num rounded-lg border px-2 py-1 text-[11px] font-bold transition-colors ${
+                        durationSec === d.sec
+                          ? 'border-emerald-600 bg-emerald-600 text-white'
+                          : 'border-slate-200 bg-white text-slate-700 hover:border-emerald-300'
+                      }`}
+                    >
+                      {d.label}
+                    </button>
+                  ))}
+                </div>
               </div>
 
               {aiError && (
@@ -244,6 +272,7 @@ export function ScriptLibraryAndAiModal({
                           title: generatedDraft.title,
                           emotion: generatedDraft.emotion,
                           goToVideo: false,
+                          durationSec,
                         });
                         onClose();
                       }}
@@ -260,6 +289,7 @@ export function ScriptLibraryAndAiModal({
                           title: generatedDraft.title,
                           emotion: generatedDraft.emotion,
                           goToVideo: true,
+                          durationSec,
                         });
                         onClose();
                       }}

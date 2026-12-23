@@ -1,21 +1,36 @@
 import type {
   AnalyzedSentence,
+  CharacterAppearance,
   DirectorCue,
   EmotionId,
   StudioMusicMood,
+  VideoRenderStyle,
   VoiceCharacterRole,
   VoiceGender,
   VoiceReferenceProfile,
 } from '../types/voice';
-import { drawCartoonScene } from './cartoonRenderer';
+import { createVideoCharacterRoster, drawCartoonScene } from './cartoonRenderer';
+import {
+  drawStyleBorders,
+  inferLightingMood,
+  inferRealPlaceFromScript,
+  inferSceneSfx,
+} from './cinemaPlacesAndEffects';
 import { EMOTION_PROFILES } from './emotionEngine';
 import {
   applyAiDirectorPreTransform,
   drawAiDirectorAndWatermarkOverlay,
   exportVideoWithFastWebCodecs,
   startStudioMusicTrack,
+  type MusicMixClip,
 } from './fastVideoExporter';
-import { drawUniversalMotionGraphicsLayer } from './motionGraphicsEngine';
+import { drawSceneTransitionRibbon } from './motionGraphicsEngine';
+import {
+  decodeCustomUserVoiceForVideo,
+  inferSegmentVoiceRole,
+  playNaturalSceneSfx,
+  type AnyMixSfxType,
+} from './sfxAndVoiceManager';
 import { computeAudioEnvelope, sampleVoiceLevel } from './voiceEnvelope';
 import { fixWebmDuration } from './webmDurationFix';
 import {
@@ -27,7 +42,7 @@ import {
   synthesizeSentenceWithGoogleCloud,
 } from './ttsEngine';
 
-export type VideoAspectRatio = '9:16' | '16:9';
+export type VideoAspectRatio = '9:16' | '16:9' | '4:5';
 
 export type StoryPhase = 'hook' | 'story' | 'twist' | 'lesson';
 
@@ -52,6 +67,8 @@ export interface GeneratedStoryPackage {
   caption: string;
   hashtags: string;
   segments: StorySegment[];
+  visualSeed?: number;
+  castRoster?: CharacterAppearance[];
 }
 
 export const DEFAULT_SCENE_IMAGES: SceneImageSlot[] = [
@@ -131,6 +148,8 @@ export async function fetchGeneratedBanglaStory(
     title?: string;
     caption?: string;
     hashtags?: string[] | string;
+    visualSeed?: number;
+    castRoster?: CharacterAppearance[];
     segments?: Array<{
       phase?: StoryPhase;
       emotion?: EmotionId;
@@ -155,9 +174,9 @@ export async function fetchGeneratedBanglaStory(
         ? (seg.phase as StoryPhase)
         : idx === 0
           ? 'hook'
-          : idx >= 6
+          : idx >= Math.max(4, Math.floor((data.segments?.length || 10) * 0.72))
             ? 'lesson'
-            : idx >= 4
+            : idx >= Math.max(2, Math.floor((data.segments?.length || 10) * 0.45))
               ? 'twist'
               : 'story',
       emotionId: validEmotions.includes(seg.emotion as EmotionId)
@@ -175,6 +194,15 @@ export async function fetchGeneratedBanglaStory(
     throw new Error('গল্পের অংশগুলো ঠিকমতো তৈরি হয়নি, অনুগ্রহ করে আবার চেষ্টা করুন।');
   }
 
+  const visualSeed =
+    typeof data.visualSeed === 'number' && data.visualSeed > 0
+      ? data.visualSeed
+      : Math.floor(Date.now() % 1000000) + Math.floor(Math.random() * 9000);
+  const castRoster =
+    Array.isArray(data.castRoster) && data.castRoster.length > 0
+      ? data.castRoster
+      : createVideoCharacterRoster(visualSeed);
+
   return {
     title: data.title?.trim() || `${topic} — হৃদয় ছোঁয়া বাংলা গল্প`,
     caption:
@@ -182,6 +210,8 @@ export async function fetchGeneratedBanglaStory(
       'শেষ পর্যন্ত দেখো, চোখে পানি চলে আসবে...\nতোমার জীবনের সাথে কি এই গল্পের মিল আছে? কমেন্টে লিখে জানাও!',
     hashtags: normalizeHashtags(data.hashtags || []),
     segments,
+    visualSeed,
+    castRoster,
   };
 }
 
@@ -231,6 +261,9 @@ export function getCanvasDimensions(aspectRatio: VideoAspectRatio): {
 } {
   if (aspectRatio === '9:16') {
     return { width: 720, height: 1280 };
+  }
+  if (aspectRatio === '4:5') {
+    return { width: 864, height: 1080 };
   }
   return { width: 1280, height: 720 };
 }
@@ -356,11 +389,14 @@ export interface VideoFrameRenderParams {
   syncedLocalProgress?: number;
   isPro?: boolean;
   aiDirector?: boolean;
+  visualSeed?: number;
+  castRoster?: CharacterAppearance[];
+  styleMode?: VideoRenderStyle;
 }
 
 /**
- * Renders a frame using animated 2D Claude-style cartoon characters & scenes
- * (or custom uploaded photos if replaced), paired with synced Bangla subtitles & AI Director effects.
+ * Renders a frame using animated 3D Pixar-style or 2D Bangladeshi explainer scenes
+ * paired with synced Bangla subtitles, real Bangladeshi places & AI Director effects.
  */
 export function renderVideoFrame({
   ctx,
@@ -380,6 +416,9 @@ export function renderVideoFrame({
   syncedLocalProgress,
   isPro = false,
   aiDirector = true,
+  visualSeed,
+  castRoster,
+  styleMode = '3d_pixar',
 }: VideoFrameRenderParams): void {
   const safeDuration = Math.max(1, totalDurationSec);
   const clampedTime = Math.max(0, Math.min(safeDuration, elapsedSec));
@@ -448,86 +487,41 @@ export function renderVideoFrame({
       scenes[sceneSlotIdx]?.sceneIndex ?? sceneSlotIdx,
       clampedTime,
       activeEmotion,
-      isTalking
+      isTalking,
+      {
+        visualSeed: visualSeed ?? 101,
+        localProgress,
+        scriptText: activeSentence?.text || '',
+        voiceLevel,
+        stageCast: activeCue?.stageCast,
+        castRoster,
+        styleMode,
+        placeType: activeCue?.placeType,
+        lightingMood: activeCue?.lightingMood,
+        cameraAngle: activeCue?.cameraAngle,
+        uniqueEffect: activeCue?.uniqueEffect,
+        infoBox: activeCue?.infoBox,
+        phase: activeSeg?.phase,
+      }
     );
   }
   if (didPushCamera) {
     ctx.restore();
   }
 
-  // Contrast scrims for crisp text readability
-  const topScrim = ctx.createLinearGradient(0, 0, 0, height * 0.23);
-  topScrim.addColorStop(0, 'rgba(7, 10, 15, 0.8)');
-  topScrim.addColorStop(1, 'rgba(7, 10, 15, 0)');
-  ctx.fillStyle = topScrim;
-  ctx.fillRect(0, 0, width, height * 0.23);
-
-  const bottomScrim = ctx.createLinearGradient(0, height * 0.56, 0, height);
+  // Subtle bottom readability fade only behind subtitles — keep upper 70% crystal clear & bright!
+  const bottomScrim = ctx.createLinearGradient(0, height * 0.68, 0, height);
   bottomScrim.addColorStop(0, 'rgba(7, 10, 15, 0)');
-  bottomScrim.addColorStop(0.55, 'rgba(7, 10, 15, 0.72)');
-  bottomScrim.addColorStop(1, 'rgba(7, 10, 15, 0.94)');
+  bottomScrim.addColorStop(0.65, 'rgba(7, 10, 15, 0.56)');
+  bottomScrim.addColorStop(1, 'rgba(7, 10, 15, 0.86)');
   ctx.fillStyle = bottomScrim;
-  ctx.fillRect(0, height * 0.56, width, height * 0.44);
+  ctx.fillRect(0, height * 0.68, width, height * 0.32);
 
-  const isVertical = aspectRatio === '9:16';
+  const isVertical = aspectRatio === '9:16' || aspectRatio === '4:5';
   const padX = isVertical ? 44 : 72;
 
-  // Fixed Universal Cartoon & Motion-Graphics Explainer Animation (Script-Driven Templates + Live Voice Sync)
-  drawUniversalMotionGraphicsLayer({
-    ctx,
-    width,
-    height,
-    elapsedSec: clampedTime,
-    localProgress,
-    activeIndex: activeIdx,
-    totalItems,
-    text: activeSentence?.text || title || '',
-    emotion: activeEmotion,
-    phase: activeSeg?.phase,
-    isTalking,
-    voiceLevel,
-    aspectRatio,
-    customPhoto: customImg,
-    mode: 'story',
-  });
-
-  // Pro Broadcast HUD & Live Equalizer
-  ctx.save();
-  const hudY = isVertical ? 46 : 34;
-  ctx.fillStyle = 'rgba(11, 13, 17, 0.72)';
-  ctx.strokeStyle = 'rgba(16, 185, 129, 0.42)';
-  ctx.lineWidth = 1.5;
-  ctx.beginPath();
-  ctx.roundRect(padX, hudY, isVertical ? 250 : 270, 34, 999);
-  ctx.fill();
-  ctx.stroke();
-
-  ctx.fillStyle = '#34D399';
-  ctx.font = `700 ${isVertical ? 18 : 17}px "Hind Siliguri", sans-serif`;
-  const phaseLabel = activeSeg ? PHASE_LABELS[activeSeg.phase] : 'ENTIREBAZAR STUDIO';
-  ctx.fillText(`● ${phaseLabel}`, padX + 16, hudY + 23);
-
-  const cleanTitle = title.replace(/[\u{1F300}-\u{1FAFF}]/gu, '').trim().slice(0, 44);
-  ctx.fillStyle = 'rgba(248, 250, 252, 0.96)';
-  ctx.font = `700 ${isVertical ? 26 : 24}px "Hind Siliguri", sans-serif`;
-  ctx.shadowColor = 'rgba(0,0,0,0.65)';
-  ctx.shadowBlur = 8;
-  ctx.fillText(cleanTitle || 'Bangla Voice Story', padX, hudY + 66);
-  ctx.shadowBlur = 0;
-
-  ctx.fillStyle = 'rgba(226, 232, 240, 0.9)';
-  ctx.font = `600 18px "JetBrains Mono", monospace`;
-  ctx.fillText(`${activeIdx + 1}/${totalItems}`, width - padX - 115, hudY + 24);
-
-  const barCount = 5;
-  for (let i = 0; i < barCount; i++) {
-    const amp = isTalking
-      ? 9 + Math.abs(Math.sin(clampedTime * 8 + i * 0.95)) * 22
-      : 5 + Math.abs(Math.sin(clampedTime * 2 + i)) * 5;
-    ctx.fillStyle = isTalking ? '#34D399' : '#64748B';
-    ctx.fillRect(width - padX - (barCount - i) * 9, hudY + 26 - amp, 5, amp);
-  }
-  ctx.restore();
+  // Keep clean scene-to-scene transition ribbon only (NO floating mouse cursors or unrequested top banners)
+  drawSceneTransitionRibbon(ctx, width, height, localProgress, activeIdx);
 
   // Smooth cinema dissolve flash on first 0.35s of a segment
   if (localProgress > 0 && localProgress < 0.045) {
@@ -551,7 +545,8 @@ export function renderVideoFrame({
     const lineHeight = fontSize * 1.42;
     const boxPadY = 20;
     const boxHeight = subData.lines.length * lineHeight + boxPadY * 2 + 34;
-    const boxY = height - boxHeight - (isVertical ? 94 : 48);
+    const bottomOffset = styleMode === '2d_explainer' ? (isVertical ? 112 : 66) : isVertical ? 94 : 48;
+    const boxY = height - boxHeight - bottomOffset;
 
     ctx.save();
     ctx.fillStyle = 'rgba(10, 13, 19, 0.88)';
@@ -617,6 +612,14 @@ export function renderVideoFrame({
     cue: activeCue,
     isPro,
   });
+
+  drawStyleBorders({
+    ctx,
+    width,
+    height,
+    styleMode,
+    title,
+  });
 }
 
 export function startAmbientMusic(
@@ -641,6 +644,11 @@ export interface RecordVideoOptions {
   musicMood?: StudioMusicMood;
   aiDirector?: boolean;
   isPro4K?: boolean;
+  visualSeed?: number;
+  castRoster?: CharacterAppearance[];
+  styleMode?: VideoRenderStyle;
+  perCharacterVoice?: boolean;
+  customVoiceBlob?: Blob | null;
   apiKey: string;
   voiceProfile?: VoiceReferenceProfile | null;
   onProgress: (percent: number, currentSec: number, stageLabel?: string) => void;
@@ -658,6 +666,8 @@ export async function recordVideoBlob(options: RecordVideoOptions): Promise<{
   const musicMood: StudioMusicMood = options.musicMood || 'ambient';
   const isPro4K = Boolean(options.isPro4K);
   const aiDirector = options.aiDirector !== false;
+  const styleMode: VideoRenderStyle = options.styleMode || '3d_pixar';
+  const perCharacterVoice = options.perCharacterVoice !== false;
 
   const audioCtx = new AudioContext();
   if (audioCtx.state === 'suspended') {
@@ -665,23 +675,60 @@ export async function recordVideoBlob(options: RecordVideoOptions): Promise<{
   }
   const streamDest = audioCtx.createMediaStreamDestination();
 
-  interface ScheduledVoiceClip {
+  interface ScheduledVoiceClip extends MusicMixClip {
     index: number;
-    buffer: AudioBuffer;
     envelope: Float32Array;
-    rate: number;
-    detuneCents: number;
-    volume: number;
-    isFallback: boolean;
-    startSec: number;
-    endSec: number;
   }
 
   const scheduledClips: ScheduledVoiceClip[] = [];
   const activeSources: AudioBufferSourceNode[] = [];
   const effectiveGender = options.voiceProfile ? options.voiceProfile.gender : options.gender;
 
-  if (options.sentences.length > 0) {
+  let customVoiceTrack: {
+    buffer: AudioBuffer;
+    durationSec: number;
+    envelope: Float32Array;
+  } | null = null;
+
+  if (options.customVoiceBlob) {
+    try {
+      options.onProgress(8, 0, 'আপনার নিজের ভয়েস ও লিপ-সিঙ্ক সেট করা হচ্ছে...');
+      const decodedCustom = await decodeCustomUserVoiceForVideo(audioCtx, options.customVoiceBlob);
+      customVoiceTrack = {
+        buffer: decodedCustom.buffer,
+        durationSec: decodedCustom.durationSec,
+        envelope: new Float32Array(decodedCustom.envelope),
+      };
+    } catch {
+      customVoiceTrack = null;
+    }
+  }
+
+  if (customVoiceTrack) {
+    // Map user's direct spoken voice 1:1 as primary spoken audio track while segments advance smoothly
+    scheduledClips.push({
+      index: 0,
+      buffer: customVoiceTrack.buffer,
+      envelope: customVoiceTrack.envelope,
+      rate: 1,
+      detuneCents: 0,
+      volume: 1,
+      isFallback: false,
+      startSec: 0.25,
+      endSec: 0.25 + customVoiceTrack.durationSec,
+      sfx:
+        options.sentences[0]?.directorCue?.sfx ||
+        inferSceneSfx(
+          options.sentences[0]?.text || '',
+          inferRealPlaceFromScript(options.sentences[0]?.text || '', 0),
+          inferLightingMood(
+            options.sentences[0]?.text || '',
+            options.sentences[0]?.emotion.id || 'neutral',
+            inferRealPlaceFromScript(options.sentences[0]?.text || '', 0)
+          )
+        ),
+    });
+  } else if (options.sentences.length > 0) {
     const useCloud = hasValidCloudApiKey(options.apiKey);
     const effectiveKey = useCloud ? getEffectiveApiKey(options.apiKey) : '';
     const count = options.sentences.length;
@@ -692,6 +739,7 @@ export async function recordVideoBlob(options: RecordVideoOptions): Promise<{
       detuneCents: number;
       volume: number;
       isFallback: boolean;
+      sfx: AnyMixSfxType;
     }
 
     const prepared = new Array<PreparedClipData>(count);
@@ -705,6 +753,12 @@ export async function recordVideoBlob(options: RecordVideoOptions): Promise<{
           throw new Error('ভিডিও তৈরি বাতিল করা হয়েছে।');
         }
         const s = options.sentences[i];
+        const segRole = perCharacterVoice
+          ? inferSegmentVoiceRole(s, options.voiceRole || (effectiveGender === 'female' ? 'female' : 'male'))
+          : options.voiceRole;
+        const segGender: VoiceGender =
+          segRole === 'female' ? 'female' : segRole === 'male' || segRole === 'elder' ? 'male' : effectiveGender;
+
         let rawBytes: Uint8Array | null = null;
         let clipIsCloud = useCloud;
         let clipIsFallback = false;
@@ -713,7 +767,7 @@ export async function recordVideoBlob(options: RecordVideoOptions): Promise<{
           try {
             rawBytes = await synthesizeSentenceWithGoogleCloud(
               s,
-              effectiveGender,
+              segGender,
               effectiveKey,
               options.signal
             );
@@ -725,10 +779,10 @@ export async function recordVideoBlob(options: RecordVideoOptions): Promise<{
         if (!rawBytes) {
           const synthesized = await synthesizeSentenceWithGemini(
             s,
-            effectiveGender,
+            segGender,
             options.signal,
             options.voiceProfile,
-            options.voiceRole,
+            segRole,
             options.languageRegion
           );
           rawBytes = synthesized.bytes;
@@ -740,11 +794,16 @@ export async function recordVideoBlob(options: RecordVideoOptions): Promise<{
           ? { rate: 1.0, detuneCents: 0 }
           : getVoicePlaybackTuning(
               s,
-              effectiveGender,
+              segGender,
               clipIsFallback,
               options.voiceProfile,
-              options.voiceRole
+              segRole
             );
+
+        const place = s.directorCue?.placeType || inferRealPlaceFromScript(s.text, i);
+        const light = s.directorCue?.lightingMood || inferLightingMood(s.text, s.emotion.id, place);
+        const sceneSfx: AnyMixSfxType =
+          s.directorCue?.sfx || inferSceneSfx(s.text, place, light);
 
         prepared[i] = {
           buffer: decoded,
@@ -752,13 +811,14 @@ export async function recordVideoBlob(options: RecordVideoOptions): Promise<{
           detuneCents: tuning.detuneCents,
           volume: Math.max(0.15, Math.min(1, s.effectiveVolume)),
           isFallback: clipIsFallback,
+          sfx: sceneSfx,
         };
 
         completedCount += 1;
         options.onProgress(
           Math.round((completedCount / count) * 20),
           0,
-          `ভয়েস অডিও তৈরি হচ্ছে (${completedCount}/${count})...`
+          `ভয়েস ও সাউন্ড তৈরি হচ্ছে (${completedCount}/${count})...`
         );
       }
     };
@@ -786,6 +846,7 @@ export async function recordVideoBlob(options: RecordVideoOptions): Promise<{
         isFallback: p.isFallback,
         startSec: cursorSec,
         endSec: cursorSec + clipDuration,
+        sfx: p.sfx,
       });
 
       cursorSec += clipDuration + 0.35;
@@ -803,6 +864,22 @@ export async function recordVideoBlob(options: RecordVideoOptions): Promise<{
     isTalking: boolean;
     voiceLevel: number;
   } => {
+    if (customVoiceTrack && scheduledClips.length === 1) {
+      const clip = scheduledClips[0];
+      const span = Math.max(0.5, clip.endSec - clip.startSec);
+      const trackProg = Math.max(0, Math.min(1, (elapsedSec - clip.startSec) / span));
+      const sentCount = Math.max(1, options.sentences.length);
+      const activeIdx = Math.min(sentCount - 1, Math.floor(trackProg * sentCount));
+      const segLocal = (trackProg * sentCount) - activeIdx;
+      const lvl = sampleVoiceLevel(clip.envelope, trackProg, elapsedSec >= clip.startSec && elapsedSec <= clip.endSec, elapsedSec);
+      return {
+        syncedActiveIndex: activeIdx,
+        syncedLocalProgress: Math.max(0, Math.min(1, segLocal)),
+        isTalking: lvl > 0.14 && elapsedSec >= clip.startSec && elapsedSec <= clip.endSec,
+        voiceLevel: lvl,
+      };
+    }
+
     if (scheduledClips.length === 0) {
       return {
         isTalking: true,
@@ -859,6 +936,9 @@ export async function recordVideoBlob(options: RecordVideoOptions): Promise<{
       isPro4K,
       signal: options.signal,
       onProgress: options.onProgress,
+      playClipSfx: (ctx, clip, dest) => {
+        playNaturalSceneSfx(ctx, clip.sfx, clip.startSec, Math.max(0.5, clip.endSec - clip.startSec), dest);
+      },
       renderLogicalFrame: (ctx, elapsedSec) => {
         const sync = getSyncStateAt(elapsedSec);
         renderVideoFrame({
@@ -879,6 +959,9 @@ export async function recordVideoBlob(options: RecordVideoOptions): Promise<{
           syncedLocalProgress: sync.syncedLocalProgress,
           isPro: isPro4K,
           aiDirector,
+          visualSeed: options.visualSeed,
+          castRoster: options.castRoster,
+          styleMode,
         });
       },
     });
@@ -1039,6 +1122,16 @@ export async function recordVideoBlob(options: RecordVideoOptions): Promise<{
       connectVoiceMasterChain(audioCtx, src, streamDest, clip.volume, clip.isFallback);
       src.start(audioBaseTime + clip.startSec);
       activeSources.push(src);
+
+      if (clip.sfx && clip.sfx !== 'none') {
+        playNaturalSceneSfx(
+          audioCtx,
+          clip.sfx,
+          audioBaseTime + clip.startSec,
+          Math.max(0.5, clip.endSec - clip.startSec),
+          streamDest
+        );
+      }
     }
 
     const getSyncState = (elapsedSec: number): {
@@ -1127,7 +1220,9 @@ export async function recordVideoBlob(options: RecordVideoOptions): Promise<{
       const audioElapsed = Math.max(0, audioCtx.currentTime - audioBaseTime);
       const wallElapsed = (nowPerf - startTime) / 1000;
       const elapsedSec = audioElapsed > 0.02 ? audioElapsed : wallElapsed;
-      const sync = getSyncState(elapsedSec);
+      const sync = customVoiceTrack
+        ? getSyncStateAt(elapsedSec)
+        : getSyncState(elapsedSec);
 
       ctx.setTransform(canvasScale, 0, 0, canvasScale, 0, 0);
       renderVideoFrame({
@@ -1148,6 +1243,9 @@ export async function recordVideoBlob(options: RecordVideoOptions): Promise<{
         syncedLocalProgress: sync.syncedLocalProgress,
         isPro: isPro4K,
         aiDirector,
+        visualSeed: options.visualSeed,
+        castRoster: options.castRoster,
+        styleMode,
       });
 
       const pct = Math.min(99, 15 + Math.round((elapsedSec / effectiveDurationSec) * 84));

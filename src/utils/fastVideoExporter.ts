@@ -1,5 +1,6 @@
 import { ArrayBufferTarget, Muxer } from 'mp4-muxer';
 import type { DirectorCue, StudioMusicMood } from '../types/voice';
+import type { AnyMixSfxType } from './sfxAndVoiceManager';
 
 export interface MusicMixClip {
   buffer: AudioBuffer;
@@ -9,7 +10,7 @@ export interface MusicMixClip {
   isFallback: boolean;
   startSec: number;
   endSec: number;
-  sfx?: 'none' | 'boing' | 'rimshot' | 'whoosh' | 'horn';
+  sfx?: AnyMixSfxType;
 }
 
 /**

@@ -26,6 +26,15 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ClientOrderPortal } from './ClientOrderPortal';
 import { CompetitionView } from './CompetitionView';
+import {
+  AiGolpoPage,
+  ChooseVoicePage,
+  DownloadsPage,
+  MyProjectsPage,
+  RecordVoicePage,
+  ToolPageHeader,
+  VoiceEditorPage,
+} from './DedicatedToolPages';
 import { ExtraCreatorSuite } from './ExtraCreatorSuite';
 import { Header, type StudioWorkspaceTab } from './Header';
 import { HomeAppView, type HomeToolId } from './HomeAppView';
@@ -181,10 +190,26 @@ export function EntireCreatorStudio({
     if (typeof window === 'undefined') return 'home';
     const params = new URLSearchParams(window.location.search);
     const s = params.get('screen') || window.location.hash.replace('#', '');
-    if (s === 'bazar' || s === 'publish' || s === 'competition' || s === 'profile' || s === 'studio') {
+    if (
+      s === 'bazar' ||
+      s === 'publish' ||
+      s === 'competition' ||
+      s === 'profile' ||
+      s === 'studio' ||
+      s === 'tool_text_to_voice' ||
+      s === 'tool_ai_golpo' ||
+      s === 'tool_record_voice' ||
+      s === 'tool_story_to_video' ||
+      s === 'tool_edit_audio' ||
+      s === 'tool_choose_voice' ||
+      s === 'tool_my_projects' ||
+      s === 'tool_downloads'
+    ) {
       return s;
     }
-    if (s === 'video' || s === 'voice' || s === 'dashboard' || s === 'orders' || s === 'specialty' || s === 'creative') {
+    if (s === 'video') return 'tool_story_to_video';
+    if (s === 'voice') return 'tool_text_to_voice';
+    if (s === 'dashboard' || s === 'orders' || s === 'specialty' || s === 'creative') {
       return 'studio';
     }
     return 'home';
@@ -297,25 +322,19 @@ export function EntireCreatorStudio({
 
   const handleTriggerHomeTool = useCallback(
     (tool: HomeToolId) => {
-      if (tool === 'text_to_voice' || tool === 'edit_audio' || tool === 'choose_voice') {
-        setActiveTab('voice');
-        setActiveScreen('studio');
-      } else if (tool === 'ai_golpo') {
-        setScriptModalState({ isOpen: true, initialTab: 'ai' });
-      } else if (tool === 'record_voice') {
-        setVoiceToVideoOpen(true);
-      } else if (tool === 'story_to_video') {
-        setActiveTab('video');
-        setActiveScreen('studio');
-      } else if (tool === 'my_projects') {
-        setActiveTab('dashboard');
-        setActiveScreen('studio');
-      } else if (tool === 'downloads') {
-        setActiveTab('specialty');
-        setActiveScreen('studio');
-      }
+      const toolScreenMap: Record<HomeToolId, AppPageScreen> = {
+        text_to_voice: 'tool_text_to_voice',
+        ai_golpo: 'tool_ai_golpo',
+        record_voice: 'tool_record_voice',
+        story_to_video: 'tool_story_to_video',
+        edit_audio: 'tool_edit_audio',
+        choose_voice: 'tool_choose_voice',
+        my_projects: 'tool_my_projects',
+        downloads: 'tool_downloads',
+      };
+      handleNavigateScreen(toolScreenMap[tool]);
     },
-    []
+    [handleNavigateScreen]
   );
 
   const handleOpenNotifications = useCallback(() => {
@@ -623,6 +642,327 @@ export function EntireCreatorStudio({
       ? activeTab
       : 'all';
 
+  const renderVoiceMakerContent = (fromSingleToolPage: boolean) => (
+    <div className="space-y-6">
+      {/* Google Cloud TTS API KEY Box */}
+      <section id="api-setup" className="studio-card p-4 sm:p-5">
+        <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+          <div className="flex items-center gap-2.5">
+            <KeyRound className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />
+            <label
+              htmlFor="cloud-api-key"
+              className="text-sm font-semibold text-slate-900"
+            >
+              API KEY (Google Cloud Text-to-Speech)
+            </label>
+          </div>
+
+          <div className="flex w-full max-w-xl items-center gap-2">
+            <div className="relative flex-1">
+              <input
+                ref={apiInputRef}
+                id="cloud-api-key"
+                type={showApiKey ? 'text' : 'password'}
+                value={apiKey}
+                onChange={(e) => setApiKey(e.target.value)}
+                placeholder="PASTE_YOUR_KEY_HERE (না দিলেও ফ্রি হিউম্যান ভয়েস চলবে)"
+                autoComplete="off"
+                className="studio-input font-mono-num min-h-[44px] py-2 pr-11 pl-3.5 text-sm placeholder:font-sans"
+              />
+              <button
+                type="button"
+                onClick={() => setShowApiKey((v) => !v)}
+                aria-label={showApiKey ? 'API Key লুকান' : 'API Key দেখুন'}
+                className="absolute top-1/2 right-2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900"
+              >
+                {showApiKey ? (
+                  <EyeOff className="h-4 w-4" aria-hidden="true" />
+                ) : (
+                  <Eye className="h-4 w-4" aria-hidden="true" />
+                )}
+              </button>
+            </div>
+            {apiKey && (
+              <button
+                type="button"
+                onClick={() => setApiKey('')}
+                className="btn-studio-secondary min-h-[44px] px-3.5 text-xs"
+              >
+                মুছুন
+              </button>
+            )}
+          </div>
+        </div>
+
+        <p className="mt-2.5 text-xs leading-relaxed text-slate-600 sm:text-sm">
+          Free API Key pete{' '}
+          <a
+            href="https://console.cloud.google.com"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-semibold text-emerald-700 underline decoration-emerald-500/40 underline-offset-4 hover:text-emerald-800"
+          >
+            console.cloud.google.com
+          </a>{' '}
+          e giye Text-to-Speech API enable kore key nin - Proti mase 10 lakh okkhor FREE
+        </p>
+      </section>
+
+      {/* 5 Ready-Made Preset Buttons */}
+      <section id="presets">
+        <div className="mb-3 flex items-baseline justify-between gap-2">
+          <h2 className="font-display text-base font-bold text-slate-900">
+            ০১. রেডি প্রিসেট বাটন — এক চাপে স্ক্রিপ্ট চলে আসবে
+          </h2>
+          <span className="text-xs text-slate-500">৫টি জনপ্রিয় ফরম্যাট</span>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+          {VOICE_PRESETS.map((preset, idx) => {
+            const isSelected = activePresetId === preset.id;
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => handleSelectPreset(preset)}
+                className={`flex min-h-[84px] flex-col justify-between rounded-xl border p-3.5 text-left transition-all duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 ${
+                  isSelected
+                    ? 'border-emerald-500 bg-emerald-50 text-slate-950 shadow-[0_4px_12px_-4px_rgba(5,150,105,0.2)]'
+                    : 'border-slate-200/90 bg-white text-slate-800 shadow-[0_1px_2px_rgba(15,23,42,0.03)] hover:border-emerald-300 hover:bg-emerald-50/40'
+                }`}
+              >
+                <div className="flex w-full items-center justify-between gap-2">
+                  <span className="font-mono-num text-[11px] font-bold text-emerald-700">
+                    0{idx + 1}
+                  </span>
+                  <span className="text-[11px] text-slate-500">{preset.title}</span>
+                </div>
+                <span className="mt-2 text-sm font-bold leading-snug text-slate-900 sm:text-[15px]">
+                  {preset.banglaTitle}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Main 2-Column Voice Studio */}
+      <div
+        id="studio"
+        className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[1.45fr_1fr]"
+      >
+        {/* Left Column: Text Box + Primary Action Buttons + Per-Sentence Emotion Preview */}
+        <div className="space-y-6">
+          <section className="studio-card p-5 sm:p-6">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <label
+                htmlFor="bangla-text-input"
+                className="font-display text-lg font-bold text-slate-900"
+              >
+                এখানে বাংলা টেক্সট লিখুন
+              </label>
+
+              <div className="font-mono-num flex items-center gap-2 text-xs text-slate-500">
+                <span>{text.length} অক্ষর</span>
+                <span aria-hidden="true">·</span>
+                <span>{analyzedSentences.length} বাক্য</span>
+              </div>
+            </div>
+
+            <textarea
+              id="bangla-text-input"
+              value={text}
+              onChange={(e) => {
+                setText(e.target.value);
+                setActivePresetId(null);
+              }}
+              rows={6}
+              placeholder="বাংলায় বা বাংলিশে লিখুন... যেমন: Assalamualaikum, Desher sera offer cholche Entirebazar e!"
+              className="studio-input min-h-[180px] resize-y p-4 text-lg leading-relaxed sm:text-[19px]"
+            />
+
+            {/* Big Studio Transport Action Buttons */}
+            <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-[1.4fr_0.9fr_1.3fr_0.8fr]">
+              <button
+                type="button"
+                onClick={handlePlayAll}
+                className="btn-studio-primary min-h-[54px] px-5 py-3 text-base"
+              >
+                <Play className="h-5 w-5 fill-current" aria-hidden="true" />
+                <span>{isPlaying ? 'আবার PLAY' : 'PLAY'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleStop}
+                disabled={!isPlaying}
+                className="btn-studio-danger min-h-[54px] px-4 py-3 text-base"
+              >
+                <Square className="h-4 w-4 fill-current" aria-hidden="true" />
+                <span>STOP</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleDownloadMp3}
+                disabled={isDownloadingMp3}
+                className="btn-studio-amber min-h-[54px] px-4 py-3 text-base"
+              >
+                {isDownloadingMp3 ? (
+                  <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Download className="h-5 w-5" aria-hidden="true" />
+                )}
+                <span>MP3 DOWNLOAD</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleClear}
+                className="btn-studio-secondary min-h-[54px] px-4 py-3 text-sm"
+              >
+                <Trash2 className="h-4 w-4" aria-hidden="true" />
+                <span>CLEAR</span>
+              </button>
+            </div>
+
+            {/* Quick Next Step Bar right below Voice controls */}
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3.5 text-xs text-slate-600">
+              <span>এই ভয়েস দিয়ে সরাসরি ২–৩ মিনিটের ভিডিও বানাতে চান?</span>
+              <button
+                type="button"
+                onClick={() =>
+                  fromSingleToolPage
+                    ? handleNavigateScreen('tool_story_to_video')
+                    : handleSelectWorkspaceTab('video')
+                }
+                className="font-semibold text-emerald-700 underline decoration-emerald-500/40 underline-offset-4 hover:text-emerald-800"
+              >
+                গল্প ও ভিডিও মেকারে যান →
+              </button>
+            </div>
+
+            {/* Active Playback Indicator */}
+            {isPlaying && (
+              <div className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
+                <div className="flex items-center gap-3">
+                  <span className="inline-flex h-4 items-end gap-0.5" aria-hidden="true">
+                    <span className="audio-bar h-4 w-1 rounded-full bg-emerald-600" />
+                    <span
+                      className="audio-bar h-4 w-1 rounded-full bg-emerald-600"
+                      style={{ animationDelay: '140ms' }}
+                    />
+                    <span
+                      className="audio-bar h-4 w-1 rounded-full bg-emerald-600"
+                      style={{ animationDelay: '280ms' }}
+                    />
+                    <span
+                      className="audio-bar h-4 w-1 rounded-full bg-emerald-600"
+                      style={{ animationDelay: '420ms' }}
+                    />
+                  </span>
+                  <span className="font-semibold">
+                    ভয়েস চলছে —{' '}
+                    {activeEngine === 'cloud'
+                      ? 'Google Cloud Studio Voice'
+                      : activeEngine === 'gemini'
+                        ? 'Natural Human Voice (bn-BD)'
+                        : 'Browser Voice (bn-BD)'}
+                  </span>
+                </div>
+                {activeSentenceIndex >= 0 && (
+                  <span className="font-mono-num text-xs font-semibold text-emerald-700">
+                    বাক্য {activeSentenceIndex + 1}/{analyzedSentences.length}
+                  </span>
+                )}
+              </div>
+            )}
+
+            {/* Contextual Feedback Banner */}
+            {feedback && (
+              <div
+                role="status"
+                className={`mt-4 rounded-xl border px-4 py-3 text-sm leading-relaxed ${
+                  feedback.type === 'success'
+                    ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
+                    : feedback.type === 'warning'
+                      ? 'border-amber-300 bg-amber-50 text-amber-900'
+                      : 'border-sky-300 bg-sky-50 text-sky-900'
+                }`}
+              >
+                {feedback.text}
+              </div>
+            )}
+          </section>
+
+          {/* Sentence-by-sentence Auto Emotion Detection Breakdown */}
+          <SentenceBreakdown
+            sentences={analyzedSentences}
+            activeSentenceIndex={activeSentenceIndex}
+            isPlaying={isPlaying}
+            onPlaySingleSentence={handlePlaySingleSentence}
+          />
+        </div>
+
+        {/* Right Column: Emotion Controls, Voice Selection & Sliders, Keyword Guide */}
+        <div className="space-y-6">
+          <StudioControls
+            settings={settings}
+            voiceRole={voiceRole}
+            musicMood={musicMood}
+            availableBanglaVoicesCount={banglaVoiceCount}
+            onToggleAutoDetect={handleToggleAutoDetect}
+            onSelectManualEmotion={handleSelectManualEmotion}
+            onSelectGender={(gender: VoiceGender) =>
+              setSettings((prev) => ({ ...prev, gender }))
+            }
+            onSelectVoiceRole={handleChangeVoiceRole}
+            onSelectMusicMood={setMusicMood}
+            onChangeSpeed={(speed: number) =>
+              setSettings((prev) => ({ ...prev, speed }))
+            }
+            onChangePitch={(pitch: number) =>
+              setSettings((prev) => ({ ...prev, pitch }))
+            }
+            onChangeVolume={(volume: number) =>
+              setSettings((prev) => ({ ...prev, volume }))
+            }
+            onResetSliders={handleResetSliders}
+          />
+
+          {/* Compact Emotion Trigger Words Reference */}
+          <section className="studio-card p-5 sm:p-6">
+            <h2 className="font-display text-base font-bold text-slate-900">
+              কোন শব্দে কোন ইমোশন ধরবে?
+            </h2>
+            <div className="mt-3.5 divide-y divide-slate-100 text-sm">
+              {SELECTABLE_EMOTIONS.map((id) => {
+                const em = EMOTION_PROFILES[id];
+                const sampleWords = em.keywords.slice(0, 4).join(', ');
+                return (
+                  <div
+                    key={id}
+                    className="flex flex-col gap-1 py-2.5 first:pt-0 last:pb-0"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className={`font-semibold ${em.accentClass}`}>
+                        {em.emoji} {em.label} — {em.styleNote}
+                      </span>
+                      <span className="font-mono-num shrink-0 text-xs text-slate-500">
+                        {em.speed}x / P {em.pitch}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-600">{sampleWords}</p>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+
   return (
     <div
       id="studio-top"
@@ -747,6 +1087,186 @@ export function EntireCreatorStudio({
           onOpenNotifications={handleOpenNotifications}
           onNavigate={(s) => handleNavigateScreen(s)}
           onUpdateProfile={setProfile}
+        />
+      )}
+
+      {activeScreen === 'tool_text_to_voice' && (
+        <main className="mx-auto w-full max-w-[1220px] flex-1 px-4 pb-24 pt-4 sm:px-6 sm:pt-6">
+          <ToolPageHeader
+            title="টেক্সট টু ভয়েস"
+            subtitle="বাংলা বা বাংলিশ লিখে সাথে সাথে ভয়েস শুনুন ও MP3 ডাউনলোড করুন"
+            onBack={() => handleNavigateScreen('home')}
+          />
+          {renderVoiceMakerContent(true)}
+        </main>
+      )}
+
+      {activeScreen === 'tool_ai_golpo' && (
+        <AiGolpoPage
+          languageRegion={languageRegion}
+          onBack={() => handleNavigateScreen('home')}
+          onApplyScript={({ text: scriptText, title: scriptTitle, emotion, goToVideo, durationSec: pickedDuration }) => {
+            handleStop();
+            setText(scriptText);
+            setActivePresetId(null);
+            if (emotion) {
+              setSettings((prev) => ({ ...prev, manualEmotion: emotion }));
+            }
+            if (goToVideo) {
+              setInjectedStory({
+                id: Date.now(),
+                title: scriptTitle,
+                description: scriptText.slice(0, 160),
+                hashtags: '#EntireCreator #BanglaGolpo #ViralVideo',
+                durationSec: pickedDuration,
+                segments: scriptText
+                  .split(/(?<=[।?!\n])\s+/)
+                  .map((chunk) => chunk.trim())
+                  .filter(Boolean)
+                  .slice(0, 36)
+                  .map((chunk, idx, arr) => ({
+                    index: idx,
+                    phase:
+                      idx === 0
+                        ? 'hook'
+                        : idx >= Math.floor(arr.length * 0.72)
+                          ? 'lesson'
+                          : idx >= Math.floor(arr.length * 0.45)
+                            ? 'twist'
+                            : 'story',
+                    emotionId: emotion || 'sad',
+                    sceneIndex: idx % 10,
+                    text: chunk,
+                  })),
+              });
+              handleNavigateScreen('tool_story_to_video');
+            } else {
+              handleNavigateScreen('tool_text_to_voice');
+            }
+          }}
+        />
+      )}
+
+      {activeScreen === 'tool_record_voice' && (
+        <RecordVoicePage
+          languageRegion={languageRegion}
+          onBack={() => handleNavigateScreen('home')}
+          onCompleteStory={(payload) => {
+            handleStop();
+            setText(payload.fullScriptText);
+            setInjectedStory({
+              id: Date.now(),
+              title: payload.title,
+              description: payload.caption || payload.transcript,
+              hashtags: payload.hashtags,
+              segments: payload.segments,
+            });
+            trackAnalytics({
+              event: 'video_created',
+              title: payload.title,
+              category: 'voice_to_video',
+            });
+            handleNavigateScreen('tool_story_to_video');
+          }}
+        />
+      )}
+
+      {activeScreen === 'tool_story_to_video' && (
+        <main className="mx-auto w-full max-w-[1220px] flex-1 px-4 pb-24 pt-4 sm:px-6 sm:pt-6">
+          <ToolPageHeader
+            title="গল্প থেকে ভিডিও"
+            subtitle="AI ডিরেক্টর, ভয়েস ও মিউজিক দিয়ে ফুল HD / 4K ভিডিও তৈরি করুন"
+            onBack={() => handleNavigateScreen('home')}
+          />
+          <VideoMakerSection
+            voiceText={text}
+            analyzedSentences={analyzedSentences}
+            gender={settings.gender}
+            voiceRole={voiceRole}
+            onChangeVoiceRole={handleChangeVoiceRole}
+            musicMood={musicMood}
+            onChangeMusicMood={setMusicMood}
+            languageRegion={languageRegion}
+            onChangeLanguageRegion={setLanguageRegion}
+            isPro4K={isPro4K}
+            onUnlockPro4K={handleUnlockPro4K}
+            externalStoryPackage={injectedStory}
+            onTrackAnalytics={trackAnalytics}
+            googleApiKey={apiKey}
+            voiceProfile={voiceProfile}
+            onChangeVoiceProfile={setVoiceProfile}
+            compactTopSpacing
+          />
+        </main>
+      )}
+
+      {activeScreen === 'tool_edit_audio' && (
+        <VoiceEditorPage
+          text={text}
+          onChangeText={(t) => {
+            setText(t);
+            setActivePresetId(null);
+          }}
+          settings={settings}
+          musicMood={musicMood}
+          isPlaying={isPlaying}
+          isDownloadingMp3={isDownloadingMp3}
+          onToggleAutoDetect={handleToggleAutoDetect}
+          onSelectManualEmotion={handleSelectManualEmotion}
+          onSelectMusicMood={setMusicMood}
+          onChangeSpeed={(speed) => setSettings((prev) => ({ ...prev, speed }))}
+          onChangePitch={(pitch) => setSettings((prev) => ({ ...prev, pitch }))}
+          onChangeVolume={(volume) => setSettings((prev) => ({ ...prev, volume }))}
+          onResetSliders={handleResetSliders}
+          onPlay={handlePlayAll}
+          onStop={handleStop}
+          onDownloadMp3={handleDownloadMp3}
+          onBack={() => handleNavigateScreen('home')}
+        />
+      )}
+
+      {activeScreen === 'tool_choose_voice' && (
+        <ChooseVoicePage
+          voiceRole={voiceRole}
+          gender={settings.gender}
+          languageRegion={languageRegion}
+          isPlaying={isPlaying}
+          onSelectVoiceRole={handleChangeVoiceRole}
+          onSelectGender={(gender) => setSettings((prev) => ({ ...prev, gender }))}
+          onChangeLanguage={setLanguageRegion}
+          onPlaySample={handlePlayAll}
+          onStop={handleStop}
+          onBack={() => handleNavigateScreen('home')}
+        />
+      )}
+
+      {activeScreen === 'tool_my_projects' && (
+        <MyProjectsPage
+          profile={profile}
+          bazarItems={bazarItems}
+          analytics={analytics}
+          onOpenBazar={() => handleNavigateScreen('bazar', 'সব')}
+          onOpenPublish={() => handleNavigateScreen('publish')}
+          onOpenOrders={() => {
+            setActiveTab('orders');
+            handleNavigateScreen('studio');
+          }}
+          onBack={() => handleNavigateScreen('home')}
+        />
+      )}
+
+      {activeScreen === 'tool_downloads' && (
+        <DownloadsPage
+          bazarItems={bazarItems}
+          boughtIds={boughtIds}
+          isPro4K={isPro4K}
+          isDownloadingMp3={isDownloadingMp3}
+          onDownloadMp3={handleDownloadMp3}
+          onOpenSpecialty={() => {
+            setActiveTab('specialty');
+            handleNavigateScreen('studio');
+          }}
+          onBack={() => handleNavigateScreen('home')}
         />
       )}
 
@@ -923,319 +1443,8 @@ export function EntireCreatorStudio({
         </section>
 
         {/* WORKSPACE 1: VOICE MAKER */}
-        <div className={showVoiceSection ? 'space-y-6' : 'hidden'}>
-          {/* Google Cloud TTS API KEY Box */}
-          <section id="api-setup" className="studio-card p-4 sm:p-5">
-            <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-              <div className="flex items-center gap-2.5">
-                <KeyRound className="h-4 w-4 shrink-0 text-emerald-600" aria-hidden="true" />
-                <label
-                  htmlFor="cloud-api-key"
-                  className="text-sm font-semibold text-slate-900"
-                >
-                  API KEY (Google Cloud Text-to-Speech)
-                </label>
-              </div>
-
-              <div className="flex w-full max-w-xl items-center gap-2">
-                <div className="relative flex-1">
-                  <input
-                    ref={apiInputRef}
-                    id="cloud-api-key"
-                    type={showApiKey ? 'text' : 'password'}
-                    value={apiKey}
-                    onChange={(e) => setApiKey(e.target.value)}
-                    placeholder="PASTE_YOUR_KEY_HERE (না দিলেও ফ্রি হিউম্যান ভয়েস চলবে)"
-                    autoComplete="off"
-                    className="studio-input font-mono-num min-h-[44px] py-2 pr-11 pl-3.5 text-sm placeholder:font-sans"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowApiKey((v) => !v)}
-                    aria-label={showApiKey ? 'API Key লুকান' : 'API Key দেখুন'}
-                    className="absolute top-1/2 right-2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900"
-                  >
-                    {showApiKey ? (
-                      <EyeOff className="h-4 w-4" aria-hidden="true" />
-                    ) : (
-                      <Eye className="h-4 w-4" aria-hidden="true" />
-                    )}
-                  </button>
-                </div>
-                {apiKey && (
-                  <button
-                    type="button"
-                    onClick={() => setApiKey('')}
-                    className="btn-studio-secondary min-h-[44px] px-3.5 text-xs"
-                  >
-                    মুছুন
-                  </button>
-                )}
-              </div>
-            </div>
-
-            <p className="mt-2.5 text-xs leading-relaxed text-slate-600 sm:text-sm">
-              Free API Key pete{' '}
-              <a
-                href="https://console.cloud.google.com"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="font-semibold text-emerald-700 underline decoration-emerald-500/40 underline-offset-4 hover:text-emerald-800"
-              >
-                console.cloud.google.com
-              </a>{' '}
-              e giye Text-to-Speech API enable kore key nin - Proti mase 10 lakh okkhor FREE
-            </p>
-          </section>
-
-          {/* 5 Ready-Made Preset Buttons */}
-          <section id="presets">
-            <div className="mb-3 flex items-baseline justify-between gap-2">
-              <h2 className="font-display text-base font-bold text-slate-900">
-                ০১. রেডি প্রিসেট বাটন — এক চাপে স্ক্রিপ্ট চলে আসবে
-              </h2>
-              <span className="text-xs text-slate-500">৫টি জনপ্রিয় ফরম্যাট</span>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-              {VOICE_PRESETS.map((preset, idx) => {
-                const isSelected = activePresetId === preset.id;
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    onClick={() => handleSelectPreset(preset)}
-                    className={`flex min-h-[84px] flex-col justify-between rounded-xl border p-3.5 text-left transition-all duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-600 ${
-                      isSelected
-                        ? 'border-emerald-500 bg-emerald-50 text-slate-950 shadow-[0_4px_12px_-4px_rgba(5,150,105,0.2)]'
-                        : 'border-slate-200/90 bg-white text-slate-800 shadow-[0_1px_2px_rgba(15,23,42,0.03)] hover:border-emerald-300 hover:bg-emerald-50/40'
-                    }`}
-                  >
-                    <div className="flex w-full items-center justify-between gap-2">
-                      <span className="font-mono-num text-[11px] font-bold text-emerald-700">
-                        0{idx + 1}
-                      </span>
-                      <span className="text-[11px] text-slate-500">{preset.title}</span>
-                    </div>
-                    <span className="mt-2 text-sm font-bold leading-snug text-slate-900 sm:text-[15px]">
-                      {preset.banglaTitle}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-
-          {/* Main 2-Column Voice Studio */}
-          <div
-            id="studio"
-            className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[1.45fr_1fr]"
-          >
-            {/* Left Column: Text Box + Primary Action Buttons + Per-Sentence Emotion Preview */}
-            <div className="space-y-6">
-              <section className="studio-card p-5 sm:p-6">
-                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                  <label
-                    htmlFor="bangla-text-input"
-                    className="font-display text-lg font-bold text-slate-900"
-                  >
-                    এখানে বাংলা টেক্সট লিখুন
-                  </label>
-
-                  <div className="font-mono-num flex items-center gap-2 text-xs text-slate-500">
-                    <span>{text.length} অক্ষর</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{analyzedSentences.length} বাক্য</span>
-                  </div>
-                </div>
-
-                <textarea
-                  id="bangla-text-input"
-                  value={text}
-                  onChange={(e) => {
-                    setText(e.target.value);
-                    setActivePresetId(null);
-                  }}
-                  rows={6}
-                  placeholder="বাংলায় বা বাংলিশে লিখুন... যেমন: Assalamualaikum, Desher sera offer cholche Entirebazar e!"
-                  className="studio-input min-h-[180px] resize-y p-4 text-lg leading-relaxed sm:text-[19px]"
-                />
-
-                {/* Big Studio Transport Action Buttons */}
-                <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-[1.4fr_0.9fr_1.3fr_0.8fr]">
-                  <button
-                    type="button"
-                    onClick={handlePlayAll}
-                    className="btn-studio-primary min-h-[54px] px-5 py-3 text-base"
-                  >
-                    <Play className="h-5 w-5 fill-current" aria-hidden="true" />
-                    <span>{isPlaying ? 'আবার PLAY' : 'PLAY'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleStop}
-                    disabled={!isPlaying}
-                    className="btn-studio-danger min-h-[54px] px-4 py-3 text-base"
-                  >
-                    <Square className="h-4 w-4 fill-current" aria-hidden="true" />
-                    <span>STOP</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleDownloadMp3}
-                    disabled={isDownloadingMp3}
-                    className="btn-studio-amber min-h-[54px] px-4 py-3 text-base"
-                  >
-                    {isDownloadingMp3 ? (
-                      <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
-                    ) : (
-                      <Download className="h-5 w-5" aria-hidden="true" />
-                    )}
-                    <span>MP3 DOWNLOAD</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleClear}
-                    className="btn-studio-secondary min-h-[54px] px-4 py-3 text-sm"
-                  >
-                    <Trash2 className="h-4 w-4" aria-hidden="true" />
-                    <span>CLEAR</span>
-                  </button>
-                </div>
-
-                {/* Quick Next Step Bar right below Voice controls */}
-                <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3.5 text-xs text-slate-600">
-                  <span>এই ভয়েস দিয়ে সরাসরি ২–৩ মিনিটের ভিডিও বানাতে চান?</span>
-                  <button
-                    type="button"
-                    onClick={() => handleSelectWorkspaceTab('video')}
-                    className="font-semibold text-emerald-700 underline decoration-emerald-500/40 underline-offset-4 hover:text-emerald-800"
-                  >
-                    গল্প ও ভিডিও মেকারে যান →
-                  </button>
-                </div>
-
-                {/* Active Playback Indicator */}
-                {isPlaying && (
-                  <div className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
-                    <div className="flex items-center gap-3">
-                      <span className="inline-flex h-4 items-end gap-0.5" aria-hidden="true">
-                        <span className="audio-bar h-4 w-1 rounded-full bg-emerald-600" />
-                        <span
-                          className="audio-bar h-4 w-1 rounded-full bg-emerald-600"
-                          style={{ animationDelay: '140ms' }}
-                        />
-                        <span
-                          className="audio-bar h-4 w-1 rounded-full bg-emerald-600"
-                          style={{ animationDelay: '280ms' }}
-                        />
-                        <span
-                          className="audio-bar h-4 w-1 rounded-full bg-emerald-600"
-                          style={{ animationDelay: '420ms' }}
-                        />
-                      </span>
-                      <span className="font-semibold">
-                        ভয়েস চলছে —{' '}
-                        {activeEngine === 'cloud'
-                          ? 'Google Cloud Studio Voice'
-                          : activeEngine === 'gemini'
-                            ? 'Natural Human Voice (bn-BD)'
-                            : 'Browser Voice (bn-BD)'}
-                      </span>
-                    </div>
-                    {activeSentenceIndex >= 0 && (
-                      <span className="font-mono-num text-xs font-semibold text-emerald-700">
-                        বাক্য {activeSentenceIndex + 1}/{analyzedSentences.length}
-                      </span>
-                    )}
-                  </div>
-                )}
-
-                {/* Contextual Feedback Banner */}
-                {feedback && (
-                  <div
-                    role="status"
-                    className={`mt-4 rounded-xl border px-4 py-3 text-sm leading-relaxed ${
-                      feedback.type === 'success'
-                        ? 'border-emerald-300 bg-emerald-50 text-emerald-900'
-                        : feedback.type === 'warning'
-                          ? 'border-amber-300 bg-amber-50 text-amber-900'
-                          : 'border-sky-300 bg-sky-50 text-sky-900'
-                    }`}
-                  >
-                    {feedback.text}
-                  </div>
-                )}
-              </section>
-
-              {/* Sentence-by-sentence Auto Emotion Detection Breakdown */}
-              <SentenceBreakdown
-                sentences={analyzedSentences}
-                activeSentenceIndex={activeSentenceIndex}
-                isPlaying={isPlaying}
-                onPlaySingleSentence={handlePlaySingleSentence}
-              />
-            </div>
-
-            {/* Right Column: Emotion Controls, Voice Selection & Sliders, Keyword Guide */}
-            <div className="space-y-6">
-              <StudioControls
-                settings={settings}
-                voiceRole={voiceRole}
-                musicMood={musicMood}
-                availableBanglaVoicesCount={banglaVoiceCount}
-                onToggleAutoDetect={handleToggleAutoDetect}
-                onSelectManualEmotion={handleSelectManualEmotion}
-                onSelectGender={(gender: VoiceGender) =>
-                  setSettings((prev) => ({ ...prev, gender }))
-                }
-                onSelectVoiceRole={handleChangeVoiceRole}
-                onSelectMusicMood={setMusicMood}
-                onChangeSpeed={(speed: number) =>
-                  setSettings((prev) => ({ ...prev, speed }))
-                }
-                onChangePitch={(pitch: number) =>
-                  setSettings((prev) => ({ ...prev, pitch }))
-                }
-                onChangeVolume={(volume: number) =>
-                  setSettings((prev) => ({ ...prev, volume }))
-                }
-                onResetSliders={handleResetSliders}
-              />
-
-              {/* Compact Emotion Trigger Words Reference */}
-              <section className="studio-card p-5 sm:p-6">
-                <h2 className="font-display text-base font-bold text-slate-900">
-                  কোন শব্দে কোন ইমোশন ধরবে?
-                </h2>
-                <div className="mt-3.5 divide-y divide-slate-100 text-sm">
-                  {SELECTABLE_EMOTIONS.map((id) => {
-                    const em = EMOTION_PROFILES[id];
-                    const sampleWords = em.keywords.slice(0, 4).join(', ');
-                    return (
-                      <div
-                        key={id}
-                        className="flex flex-col gap-1 py-2.5 first:pt-0 last:pb-0"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className={`font-semibold ${em.accentClass}`}>
-                            {em.emoji} {em.label} — {em.styleNote}
-                          </span>
-                          <span className="font-mono-num shrink-0 text-xs text-slate-500">
-                            {em.speed}x / P {em.pitch}
-                          </span>
-                        </div>
-                        <p className="text-xs text-slate-600">{sampleWords}</p>
-                      </div>
-                    );
-                  })}
-                </div>
-              </section>
-            </div>
-          </div>
+        <div className={showVoiceSection ? 'block' : 'hidden'}>
+          {renderVoiceMakerContent(false)}
         </div>
 
         {/* WORKSPACE 2: STEP 2 STORY & VIDEO MAKER */}
@@ -1396,7 +1605,7 @@ export function EntireCreatorStudio({
         initialTab={scriptModalState.initialTab}
         languageRegion={languageRegion}
         onClose={() => setScriptModalState((s) => ({ ...s, isOpen: false }))}
-        onApplyScript={({ text: scriptText, title: scriptTitle, emotion, goToVideo }) => {
+        onApplyScript={({ text: scriptText, title: scriptTitle, emotion, goToVideo, durationSec: pickedDuration }) => {
           handleStop();
           setText(scriptText);
           setActivePresetId(null);
@@ -1409,24 +1618,30 @@ export function EntireCreatorStudio({
               title: scriptTitle,
               description: scriptText.slice(0, 160),
               hashtags: '#EntireCreator #BanglaGolpo #ViralVideo',
+              durationSec: pickedDuration,
               segments: scriptText
                 .split(/(?<=[।?!\n])\s+/)
                 .map((chunk) => chunk.trim())
                 .filter(Boolean)
-                .slice(0, 10)
-                .map((chunk, idx) => ({
+                .slice(0, 36)
+                .map((chunk, idx, arr) => ({
                   index: idx,
-                  phase: idx === 0 ? 'hook' : idx >= 5 ? 'lesson' : 'story',
+                  phase:
+                    idx === 0
+                      ? 'hook'
+                      : idx >= Math.floor(arr.length * 0.72)
+                        ? 'lesson'
+                        : idx >= Math.floor(arr.length * 0.45)
+                          ? 'twist'
+                          : 'story',
                   emotionId: emotion || 'sad',
                   sceneIndex: idx % 10,
                   text: chunk,
                 })),
             });
-            setActiveTab('video');
-            setActiveScreen('studio');
+            handleNavigateScreen('tool_story_to_video');
           } else {
-            setActiveTab('voice');
-            setActiveScreen('studio');
+            handleNavigateScreen('tool_text_to_voice');
           }
         }}
       />
@@ -1450,8 +1665,7 @@ export function EntireCreatorStudio({
             title: payload.title,
             category: 'voice_to_video',
           });
-          setActiveTab('video');
-          setActiveScreen('studio');
+          handleNavigateScreen('tool_story_to_video');
         }}
       />
     </div>

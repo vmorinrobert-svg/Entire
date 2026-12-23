@@ -26,12 +26,21 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AnalyzedSentence,
+  CharacterAppearance,
   ScheduledPostItem,
   StudioMusicMood,
+  VideoRenderStyle,
   VoiceCharacterRole,
   VoiceGender,
   VoiceReferenceProfile,
 } from '../types/voice';
+import { createVideoCharacterRoster } from '../utils/cartoonRenderer';
+import { decodeCustomUserVoiceForVideo } from '../utils/sfxAndVoiceManager';
+import {
+  generateThreeVideoThumbnails,
+  type GeneratedThumbnailOption,
+} from '../utils/thumbnailGenerator';
+import { sampleVoiceLevel } from '../utils/voiceEnvelope';
 import { EMOTION_PROFILES } from '../utils/emotionEngine';
 import {
   connectFacebookPageByToken,
@@ -90,6 +99,9 @@ export interface ExternalInjectedStoryPackage {
   description: string;
   hashtags: string;
   segments: StorySegment[];
+  visualSeed?: number;
+  castRoster?: CharacterAppearance[];
+  durationSec?: number;
 }
 
 interface VideoMakerSectionProps {
@@ -137,10 +149,16 @@ export function VideoMakerSection({
 }: VideoMakerSectionProps) {
   const [topic, setTopic] = useState<string>('Gorib cheler borolok howar golpo');
   const [aspectRatio, setAspectRatio] = useState<VideoAspectRatio>('9:16');
-  const [durationSec, setDurationSec] = useState<120 | 150 | 180>(150);
+  const [styleMode, setStyleMode] = useState<VideoRenderStyle>('3d_pixar');
+  const [perCharacterVoice, setPerCharacterVoice] = useState<boolean>(true);
+  const [durationSec, setDurationSec] = useState<number>(150);
   const [scenes, setScenes] = useState<SceneImageSlot[]>(DEFAULT_SCENE_IMAGES);
+  const [visualSeed, setVisualSeed] = useState<number>(() => Math.floor(Date.now() % 1000000) + 101);
+  const [castRoster, setCastRoster] = useState<CharacterAppearance[]>(() =>
+    createVideoCharacterRoster(Math.floor(Date.now() % 1000000) + 101)
+  );
 
-  // Generated 2-3 minute story segments
+  // Generated 30s - 8 min story segments
   const [storySegments, setStorySegments] = useState<StorySegment[]>([]);
   const [isGeneratingStory, setIsGeneratingStory] = useState<boolean>(false);
 
@@ -167,11 +185,14 @@ export function VideoMakerSection({
   const [recordSeconds, setRecordSeconds] = useState<number>(0);
   const [recordStageLabel, setRecordStageLabel] = useState<string>('ভিডিও ফাইল রেন্ডার হচ্ছে...');
 
-  // Raw voice style matcher state (optional, collapsed by default)
+  // Raw voice style matcher & direct own voice state
   const [showOptionalVoiceMatcher, setShowOptionalVoiceMatcher] = useState<boolean>(false);
   const [isAnalyzingVoice, setIsAnalyzingVoice] = useState<boolean>(false);
   const [isMicRecording, setIsMicRecording] = useState<boolean>(false);
   const [voiceMatchError, setVoiceMatchError] = useState<string | null>(null);
+  const [customVoiceBlob, setCustomVoiceBlob] = useState<Blob | null>(null);
+  const [useDirectOwnVoice, setUseDirectOwnVoice] = useState<boolean>(false);
+  const [thumbnailOptions, setThumbnailOptions] = useState<GeneratedThumbnailOption[]>([]);
   const [autoPublishAfterBuild, setAutoPublishAfterBuild] = useState<boolean>(false);
 
   // Facebook Token & Auto-Discovered Page (no manual Page ID needed)
@@ -244,6 +265,9 @@ export function VideoMakerSection({
   const previewSessionRef = useRef<number>(0);
   const storyGenReqRef = useRef<number>(0);
   const lastInjectedIdRef = useRef<number>(0);
+  const customAudioSourceRef = useRef<AudioBufferSourceNode | null>(null);
+  const customAudioEnvelopeRef = useRef<Float32Array | null>(null);
+  const customAudioDurationRef = useRef<number>(0);
 
   // Active narration sentences: generated story segments (with per-beat emotion) or upper Voice Maker sentences
   const activeVideoSentences = useMemo(() => {
@@ -262,6 +286,23 @@ export function VideoMakerSection({
     setHashtags(generated.hashtags);
   }, [voiceText, analyzedSentences, aspectRatio, storySegments.length, metadataLockedByUser]);
 
+  // Auto-generate 3 high-CTR thumbnails when story/cast/style updates
+  useEffect(() => {
+    if (!title.trim() && storySegments.length === 0) return;
+    try {
+      const thumbs = generateThreeVideoThumbnails({
+        title: title || topic || 'Bangla Video Story',
+        topic: topic || title,
+        visualSeed,
+        castRoster,
+        styleMode,
+      });
+      setThumbnailOptions(thumbs);
+    } catch {
+      // ignore canvas thumbnail failure on headless runs
+    }
+  }, [title, topic, visualSeed, castRoster, styleMode, storySegments.length]);
+
   // Invalidate cached video blob if inputs change
   useEffect(() => {
     setRecordedVideo(null);
@@ -269,6 +310,10 @@ export function VideoMakerSection({
     storySegments,
     voiceText,
     aspectRatio,
+    styleMode,
+    perCharacterVoice,
+    customVoiceBlob,
+    useDirectOwnVoice,
     durationSec,
     scenes,
     title,
@@ -279,6 +324,7 @@ export function VideoMakerSection({
     aiDirector,
     isPro4K,
     voiceProfile,
+    visualSeed,
   ]);
 
   // Load scheduled posts queue
@@ -335,6 +381,14 @@ export function VideoMakerSection({
     previewSessionRef.current += 1;
     window.cancelAnimationFrame(previewRafRef.current);
     isAudioTalkingRef.current = false;
+    if (customAudioSourceRef.current) {
+      try {
+        customAudioSourceRef.current.stop();
+      } catch {
+        // already stopped
+      }
+      customAudioSourceRef.current = null;
+    }
     if (stopMusicRef.current) {
       stopMusicRef.current();
       stopMusicRef.current = null;
@@ -397,12 +451,16 @@ export function VideoMakerSection({
         syncedLocalProgress: syncedProgressRef.current,
         isPro: isPro4K,
         aiDirector,
+        visualSeed,
+        castRoster,
+        styleMode,
       });
     });
   }, [
     hasBuiltPreview,
     isPreviewPlaying,
     aspectRatio,
+    styleMode,
     scenes,
     previewCurrentSec,
     durationSec,
@@ -411,6 +469,8 @@ export function VideoMakerSection({
     title,
     isPro4K,
     aiDirector,
+    visualSeed,
+    castRoster,
   ]);
 
   const unlockMusicAudioContext = useCallback((): AudioContext | null => {
@@ -441,11 +501,15 @@ export function VideoMakerSection({
       fromStart = true,
       overrideSentences?: AnalyzedSentence[],
       overrideSegments?: StorySegment[],
-      overrideTitle?: string
+      overrideTitle?: string,
+      overrideVisualSeed?: number,
+      overrideCastRoster?: CharacterAppearance[]
     ) => {
       const targetSentences = overrideSentences ?? activeVideoSentences;
       const targetSegments = overrideSegments ?? storySegments;
       const targetTitle = overrideTitle ?? title;
+      const targetSeed = overrideVisualSeed ?? visualSeed;
+      const targetRoster = overrideCastRoster ?? castRoster;
 
       if (!targetSentences.length) {
         setVideoNotice('আগে একটি গল্পের টপিক লিখুন অথবা উপরের Voice Maker বক্সে টেক্সট দিন।');
@@ -521,43 +585,71 @@ export function VideoMakerSection({
       if (myPreviewSession !== previewSessionRef.current) return;
       const sentencesToPlay = targetSentences.slice(resumeFromIndex);
 
-      // Play story narration with real-time 1:1 subtitle & lip-sync lock
-      void voiceController.playSentences(
-        sentencesToPlay,
-        gender,
-        googleApiKey,
-        {
-          onStart: () => {},
-          onSentenceChange: (sentenceIdx) => {
+      let playingDirectOwnVoice = false;
+      if (useDirectOwnVoice && customVoiceBlob && previewAudioCtxRef.current) {
+        try {
+          const audioCtx = previewAudioCtxRef.current;
+          const decoded = await decodeCustomUserVoiceForVideo(audioCtx, customVoiceBlob);
+          if (myPreviewSession !== previewSessionRef.current) return;
+          customAudioEnvelopeRef.current = decoded.envelope;
+          customAudioDurationRef.current = Math.max(0.5, decoded.durationSec);
+          const src = audioCtx.createBufferSource();
+          src.buffer = decoded.buffer;
+          src.connect(audioCtx.destination);
+          const offsetSec = Math.min(startOffset, Math.max(0, decoded.durationSec - 0.1));
+          src.onended = () => {
             if (myPreviewSession !== previewSessionRef.current) return;
-            syncedIndexRef.current = sentenceIdx;
-            syncedProgressRef.current = 0;
-            setActivePreviewIndex(sentenceIdx);
-          },
-          onAudioProgress: (sentenceIdx, prog) => {
-            if (myPreviewSession !== previewSessionRef.current) return;
-            syncedIndexRef.current = sentenceIdx;
-            syncedProgressRef.current = prog;
-          },
-          onAudioPlayingChange: (talking) => {
-            if (myPreviewSession !== previewSessionRef.current) return;
-            isAudioTalkingRef.current = talking;
-          },
-          onFinish: () => {
-            if (myPreviewSession !== previewSessionRef.current) return;
-            syncedProgressRef.current = 1;
             isAudioTalkingRef.current = false;
+            syncedProgressRef.current = 1;
             stopPreviewPlayback();
+          };
+          src.start(0, offsetSec);
+          customAudioSourceRef.current = src;
+          playingDirectOwnVoice = true;
+        } catch {
+          playingDirectOwnVoice = false;
+        }
+      }
+
+      if (!playingDirectOwnVoice) {
+        // Play story narration with real-time 1:1 subtitle & lip-sync lock
+        void voiceController.playSentences(
+          sentencesToPlay,
+          gender,
+          googleApiKey,
+          {
+            onStart: () => {},
+            onSentenceChange: (sentenceIdx) => {
+              if (myPreviewSession !== previewSessionRef.current) return;
+              syncedIndexRef.current = sentenceIdx;
+              syncedProgressRef.current = 0;
+              setActivePreviewIndex(sentenceIdx);
+            },
+            onAudioProgress: (sentenceIdx, prog) => {
+              if (myPreviewSession !== previewSessionRef.current) return;
+              syncedIndexRef.current = sentenceIdx;
+              syncedProgressRef.current = prog;
+            },
+            onAudioPlayingChange: (talking) => {
+              if (myPreviewSession !== previewSessionRef.current) return;
+              isAudioTalkingRef.current = talking;
+            },
+            onFinish: () => {
+              if (myPreviewSession !== previewSessionRef.current) return;
+              syncedProgressRef.current = 1;
+              isAudioTalkingRef.current = false;
+              stopPreviewPlayback();
+            },
+            onError: (msg) => {
+              if (myPreviewSession !== previewSessionRef.current) return;
+              setVideoNotice(msg);
+            },
           },
-          onError: (msg) => {
-            if (myPreviewSession !== previewSessionRef.current) return;
-            setVideoNotice(msg);
-          },
-        },
-        voiceProfile,
-        voiceRole,
-        languageRegion
-      );
+          voiceProfile,
+          voiceRole,
+          languageRegion
+        );
+      }
 
       const startPerf = performance.now() - startOffset * 1000;
 
@@ -568,6 +660,33 @@ export function VideoMakerSection({
         if (wholeSec !== lastClockSecRef.current) {
           lastClockSecRef.current = wholeSec;
           setPreviewCurrentSec(wholeSec);
+        }
+
+        let liveVoiceLevel = voiceController.getLiveVoiceLevel(
+          isAudioTalkingRef.current,
+          syncedProgressRef.current,
+          elapsed
+        );
+        let liveTalking = isAudioTalkingRef.current;
+
+        if (playingDirectOwnVoice && customAudioDurationRef.current > 0) {
+          const trackProg = Math.max(0, Math.min(1, elapsed / customAudioDurationRef.current));
+          const sentCount = Math.max(1, targetSentences.length);
+          const segIdx = Math.min(sentCount - 1, Math.floor(trackProg * sentCount));
+          const segLocal = trackProg * sentCount - segIdx;
+          if (segIdx !== syncedIndexRef.current) {
+            syncedIndexRef.current = segIdx;
+            setActivePreviewIndex(segIdx);
+          }
+          syncedProgressRef.current = Math.max(0, Math.min(1, segLocal));
+          liveVoiceLevel = sampleVoiceLevel(
+            customAudioEnvelopeRef.current,
+            trackProg,
+            elapsed <= customAudioDurationRef.current,
+            elapsed
+          );
+          liveTalking = liveVoiceLevel > 0.14 && elapsed <= customAudioDurationRef.current;
+          isAudioTalkingRef.current = liveTalking;
         }
 
         renderVideoFrame({
@@ -582,16 +701,15 @@ export function VideoMakerSection({
           storySegments: targetSegments,
           title: targetTitle,
           aspectRatio,
-          isTalking: isAudioTalkingRef.current,
-          voiceLevel: voiceController.getLiveVoiceLevel(
-            isAudioTalkingRef.current,
-            syncedProgressRef.current,
-            elapsed
-          ),
+          isTalking: liveTalking,
+          voiceLevel: liveVoiceLevel,
           syncedActiveIndex: syncedIndexRef.current,
           syncedLocalProgress: syncedProgressRef.current,
           isPro: isPro4K,
           aiDirector,
+          visualSeed: targetSeed,
+          castRoster: targetRoster,
+          styleMode,
         });
 
         previewRafRef.current = window.requestAnimationFrame(renderLoop);
@@ -603,10 +721,15 @@ export function VideoMakerSection({
       activeVideoSentences,
       storySegments,
       title,
+      visualSeed,
+      castRoster,
       stopPreviewPlayback,
       unlockMusicAudioContext,
       scenes,
       aspectRatio,
+      styleMode,
+      customVoiceBlob,
+      useDirectOwnVoice,
       previewCurrentSec,
       durationSec,
       gender,
@@ -620,31 +743,49 @@ export function VideoMakerSection({
     ]
   );
 
-  // Inject Voice-to-Video or Client Order story directly when passed from parent
+  // Inject Voice-to-Video, AI Golpo or Client Order story directly when passed from parent
   useEffect(() => {
     if (!externalStoryPackage || externalStoryPackage.id === lastInjectedIdRef.current) {
       return;
     }
     lastInjectedIdRef.current = externalStoryPackage.id;
+    const freshSeed =
+      externalStoryPackage.visualSeed ||
+      Math.floor(Date.now() % 1000000) + Math.floor(Math.random() * 9000 + 1000);
+    const freshRoster =
+      externalStoryPackage.castRoster && externalStoryPackage.castRoster.length > 0
+        ? externalStoryPackage.castRoster
+        : createVideoCharacterRoster(freshSeed);
+
+    setVisualSeed(freshSeed);
+    setCastRoster(freshRoster);
     setStorySegments(externalStoryPackage.segments);
     setTitle(externalStoryPackage.title);
     setDescription(externalStoryPackage.description);
     setHashtags(externalStoryPackage.hashtags);
     setTopic(externalStoryPackage.title);
     setMetadataLockedByUser(true);
+    if (externalStoryPackage.durationSec) {
+      setDurationSec(Math.min(480, Math.max(30, externalStoryPackage.durationSec)));
+    } else if (externalStoryPackage.segments.length > 10) {
+      setDurationSec(Math.min(480, Math.max(30, externalStoryPackage.segments.length * 14)));
+    }
     if (externalStoryPackage.segments.length > 0) {
       const converted = storySegmentsToAnalyzedSentences(externalStoryPackage.segments);
       void startLivePreview(
         true,
         converted,
         externalStoryPackage.segments,
-        externalStoryPackage.title
+        externalStoryPackage.title,
+        freshSeed,
+        freshRoster
       );
     }
   }, [externalStoryPackage, startLivePreview]);
 
   const handleAnalyzeRawBlob = async (blob: Blob, sourceLabel: string) => {
     setVoiceMatchError(null);
+    setCustomVoiceBlob(blob);
     setIsAnalyzingVoice(true);
     try {
       const matched = await analyzeRawVoiceSample(blob, sourceLabel);
@@ -747,7 +888,11 @@ export function VideoMakerSection({
     }
 
     if (!cleanTopic) {
-      await startLivePreview(true);
+      const nextSeed = Math.floor(Date.now() % 1000000) + Math.floor(Math.random() * 9000 + 1000);
+      const nextRoster = createVideoCharacterRoster(nextSeed);
+      setVisualSeed(nextSeed);
+      setCastRoster(nextRoster);
+      await startLivePreview(true, undefined, undefined, undefined, nextSeed, nextRoster);
       return;
     }
 
@@ -757,7 +902,8 @@ export function VideoMakerSection({
     voiceController.unlockAudio();
     unlockMusicAudioContext();
     setIsGeneratingStory(true);
-    setVideoNotice('গল্পের Hook, Twist, শিক্ষা ও ক্যাপশন তৈরি হচ্ছে...');
+    const minText = durationSec < 60 ? `${durationSec} সেকেন্ডের` : `${Math.round((durationSec / 60) * 10) / 10} মিনিটের`;
+    setVideoNotice(`${minText} পূর্ণাঙ্গ গল্প, নতুন ক্যারেক্টার ডিজাইন ও দৃশ্য তৈরি হচ্ছে...`);
     setPostResult(null);
 
     try {
@@ -768,7 +914,16 @@ export function VideoMakerSection({
       });
       if (reqId !== storyGenReqRef.current) return;
       const sentencesFromStory = storySegmentsToAnalyzedSentences(storyPkg.segments);
+      const nextSeed =
+        storyPkg.visualSeed ||
+        Math.floor(Date.now() % 1000000) + Math.floor(Math.random() * 9000 + 1000);
+      const nextRoster =
+        storyPkg.castRoster && storyPkg.castRoster.length > 0
+          ? storyPkg.castRoster
+          : createVideoCharacterRoster(nextSeed);
 
+      setVisualSeed(nextSeed);
+      setCastRoster(nextRoster);
       setStorySegments(storyPkg.segments);
       setTitle(storyPkg.title);
       setDescription(storyPkg.caption);
@@ -792,7 +947,14 @@ export function VideoMakerSection({
           setVideoNotice(
             'অটো আপলোডের জন্য নিচে [ Page Access Token ] বসিয়ে [ CONNECT PAGE ] করুন — এখন প্রিভিউ চলছে।'
           );
-          await startLivePreview(true, sentencesFromStory, storyPkg.segments, storyPkg.title);
+          await startLivePreview(
+            true,
+            sentencesFromStory,
+            storyPkg.segments,
+            storyPkg.title,
+            nextSeed,
+            nextRoster
+          );
           return;
         }
 
@@ -802,6 +964,8 @@ export function VideoMakerSection({
             sentences: sentencesFromStory,
             segments: storyPkg.segments,
             title: storyPkg.title,
+            visualSeed: nextSeed,
+            castRoster: nextRoster,
           });
           if (reqId !== storyGenReqRef.current) return;
           setVideoNotice(
@@ -831,7 +995,9 @@ export function VideoMakerSection({
           true,
           sentencesFromStory,
           storyPkg.segments,
-          storyPkg.title
+          storyPkg.title,
+          nextSeed,
+          nextRoster
         );
       }
     } catch (err) {
@@ -870,6 +1036,8 @@ export function VideoMakerSection({
       segments?: StorySegment[];
       title?: string;
       forcePro4K?: boolean;
+      visualSeed?: number;
+      castRoster?: CharacterAppearance[];
     }): Promise<{
       blob: Blob;
       extension: string;
@@ -881,6 +1049,8 @@ export function VideoMakerSection({
       const targetSentences = overrides?.sentences ?? activeVideoSentences;
       const targetSegments = overrides?.segments ?? storySegments;
       const targetTitle = overrides?.title ?? title;
+      const targetSeed = overrides?.visualSeed ?? visualSeed;
+      const targetRoster = overrides?.castRoster ?? castRoster;
 
       if (!targetSentences.length) {
         throw new Error('ভিডিও রেন্ডার করার আগে [ VIDEO BANANO ] বাটনে চাপ দিন।');
@@ -893,8 +1063,8 @@ export function VideoMakerSection({
       setRecordStageLabel('ভয়েস অডিও তৈরি হচ্ছে...');
       setVideoNotice(
         usePro
-          ? '💎 4K UHD Watermark-ছাড়া প্রো ভিডিও রেন্ডার হচ্ছে (<১ মিনিট)...'
-          : 'সিনেম্যাটিক 2D কার্টুন, বাংলা সাবটাইটেল ও মিউজিকসহ ভিডিও তৈরি হচ্ছে (<১ মিনিট)...'
+          ? '💎 4K UHD Watermark-ছাড়া প্রো ভিডিও রেন্ডার হচ্ছে...'
+          : 'সিনেম্যাটিক 2D কার্টুন, মাল্টি-ক্যারেক্টার ও মিউজিকসহ ভিডিও তৈরি হচ্ছে...'
       );
 
       const controller = new AbortController();
@@ -916,6 +1086,11 @@ export function VideoMakerSection({
           isPro4K: usePro,
           apiKey: googleApiKey,
           voiceProfile,
+          visualSeed: targetSeed,
+          castRoster: targetRoster,
+          styleMode,
+          perCharacterVoice,
+          customVoiceBlob: useDirectOwnVoice ? customVoiceBlob : null,
           signal: controller.signal,
           onProgress: (pct, sec, stageLabel) => {
             setRecordProgress(pct);
@@ -943,6 +1118,10 @@ export function VideoMakerSection({
       stopPreviewPlayback,
       durationSec,
       aspectRatio,
+      styleMode,
+      perCharacterVoice,
+      customVoiceBlob,
+      useDirectOwnVoice,
       scenes,
       storySegments,
       title,
@@ -954,6 +1133,8 @@ export function VideoMakerSection({
       isPro4K,
       googleApiKey,
       voiceProfile,
+      visualSeed,
+      castRoster,
     ]
   );
 
@@ -975,7 +1156,13 @@ export function VideoMakerSection({
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement('a');
       anchor.href = url;
-      anchor.download = `entire-creator-${exportPro ? '4K-pro' : 'hd'}-${aspectRatio === '9:16' ? 'reels' : 'youtube'}.${extension}`;
+      const ratioTag =
+        aspectRatio === '9:16'
+          ? 'reels'
+          : aspectRatio === '4:5'
+            ? 'facebook-long'
+            : 'youtube';
+      anchor.download = `entire-creator-${exportPro ? '4K-pro' : 'hd'}-${ratioTag}.${extension}`;
       document.body.appendChild(anchor);
       anchor.click();
       document.body.removeChild(anchor);
@@ -1160,13 +1347,13 @@ export function VideoMakerSection({
             🎬 STEP 2 - Ei Voice Diye Video Baniye Facebook e Post Koro
           </h2>
           <p className="mt-1 text-sm text-slate-600">
-            শুধু টপিক দিন — ২ থেকে ৩ মিনিটের পূর্ণাঙ্গ বাংলা গল্প (Hook, Twist, শিক্ষা), ৮-১০টি ছবি ও ক্যাপশন অটো তৈরি হবে।
+            শুধু টপিক ও সময় দিন (৩০ সে. থেকে সর্বোচ্চ ৮ মিনিট) — প্রতি ভিডিওতে নতুন ক্যারেক্টার, হাঁটাচলা-অভিনয় ও পূর্ণাঙ্গ গল্প অটো তৈরি হবে।
           </p>
         </div>
 
         <div className="flex items-center gap-2 text-xs font-medium text-slate-500">
           <Music className="h-4 w-4 text-emerald-600" aria-hidden="true" />
-          <span>2-3 Min Story · 10 Scenes · Auto Subtitle &amp; Music</span>
+          <span>30s–8 Min Story · Unique Characters &amp; Graphics</span>
         </div>
       </div>
 
@@ -1230,6 +1417,15 @@ export function VideoMakerSection({
                   </button>
                 ))}
               </div>
+              <label className="flex cursor-pointer items-center gap-2 border-t border-slate-200/70 pt-2 text-[11px] font-semibold text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={perCharacterVoice}
+                  onChange={(e) => setPerCharacterVoice(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-emerald-600"
+                />
+                <span>দৃশ্য অনুযায়ী ছেলে/মেয়ে/বাচ্চা/বুড়া অটো কণ্ঠ</span>
+              </label>
             </div>
 
             <div className="studio-subpanel p-3.5 space-y-2.5">
@@ -1271,10 +1467,10 @@ export function VideoMakerSection({
                 htmlFor="story-topic-input"
                 className="text-sm font-bold text-emerald-700"
               >
-                গল্পের টপিক লিখুন (২-৩ মিনিটের গল্প অটো তৈরি হবে)
+                গল্পের টপিক লিখুন (যত সময় দেবেন ঠিক তত সময়ের ফুল গল্প তৈরি হবে)
               </label>
               <span className="text-xs text-slate-500">
-                Hook → Twist → শিক্ষা
+                নতুন ক্যারেক্টার · নতুন গ্রাফিক্স · হাঁটাচলা ও অভিনয়
               </span>
             </div>
 
@@ -1306,58 +1502,143 @@ export function VideoMakerSection({
             </div>
           </div>
 
-          {/* Aspect Ratio + 2-3 Minute Duration Controls */}
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div
-              role="group"
-              aria-label="ভিডিও সাইজ নির্বাচন"
-              className="grid grid-cols-2 gap-1.5 rounded-xl border border-slate-200 bg-[#F8FAFC] p-1.5"
-            >
-              <button
-                type="button"
-                onClick={() => setAspectRatio('9:16')}
-                aria-pressed={aspectRatio === '9:16'}
-                className={`min-h-[42px] rounded-lg px-4 py-2 text-sm font-semibold transition-all duration-150 ${
-                  aspectRatio === '9:16'
-                    ? 'btn-studio-primary rounded-lg'
-                    : 'whitespace-nowrap text-slate-600 hover:bg-white hover:text-slate-950'
-                }`}
+          {/* Style Mode (3D Pixar vs 2D Explainer) + 3-Way Aspect Ratio + Duration */}
+          <div className="studio-subpanel space-y-3 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200/70 pb-3">
+              <span className="text-xs font-extrabold text-slate-900">
+                🎬 ভিডিওর স্টাইল বেছে নিন
+              </span>
+              <div
+                role="group"
+                aria-label="ভিডিও অ্যানিমেশন স্টাইল নির্বাচন"
+                className="grid grid-cols-2 gap-1.5 rounded-xl border border-slate-200 bg-[#F8FAFC] p-1"
               >
-                Reels 9:16
-              </button>
-              <button
-                type="button"
-                onClick={() => setAspectRatio('16:9')}
-                aria-pressed={aspectRatio === '16:9'}
-                className={`min-h-[42px] rounded-lg px-4 py-2 text-sm font-semibold transition-all duration-150 ${
-                  aspectRatio === '16:9'
-                    ? 'btn-studio-primary rounded-lg'
-                    : 'whitespace-nowrap text-slate-600 hover:bg-white hover:text-slate-950'
-                }`}
-              >
-                YouTube 16:9
-              </button>
+                <button
+                  type="button"
+                  onClick={() => setStyleMode('3d_pixar')}
+                  aria-pressed={styleMode === '3d_pixar'}
+                  className={`min-h-[36px] rounded-lg px-3 py-1.5 text-xs font-bold transition-all ${
+                    styleMode === '3d_pixar'
+                      ? 'bg-[#0FA47A] text-white shadow-xs'
+                      : 'text-slate-600 hover:bg-white hover:text-slate-950'
+                  }`}
+                >
+                  ✨ 3D কার্টুন (Pixar স্টাইল)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStyleMode('2d_explainer')}
+                  aria-pressed={styleMode === '2d_explainer'}
+                  className={`min-h-[36px] rounded-lg px-3 py-1.5 text-xs font-bold transition-all ${
+                    styleMode === '2d_explainer'
+                      ? 'bg-[#0FA47A] text-white shadow-xs'
+                      : 'text-slate-600 hover:bg-white hover:text-slate-950'
+                  }`}
+                >
+                  📺 2D এক্সপ্লেইনার (বর্ডার)
+                </button>
+              </div>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div
+                role="group"
+                aria-label="ভিডিও সাইজ নির্বাচন"
+                className="grid grid-cols-3 gap-1.5 rounded-xl border border-slate-200 bg-[#F8FAFC] p-1.5"
+              >
+                <button
+                  type="button"
+                  onClick={() => setAspectRatio('9:16')}
+                  aria-pressed={aspectRatio === '9:16'}
+                  className={`min-h-[42px] rounded-lg px-2.5 py-2 text-xs font-semibold transition-all duration-150 sm:text-sm ${
+                    aspectRatio === '9:16'
+                      ? 'btn-studio-primary rounded-lg'
+                      : 'whitespace-nowrap text-slate-600 hover:bg-white hover:text-slate-950'
+                  }`}
+                >
+                  Reels 9:16
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAspectRatio('4:5')}
+                  aria-pressed={aspectRatio === '4:5'}
+                  className={`min-h-[42px] rounded-lg px-2.5 py-2 text-xs font-semibold transition-all duration-150 sm:text-sm ${
+                    aspectRatio === '4:5'
+                      ? 'btn-studio-primary rounded-lg'
+                      : 'whitespace-nowrap text-slate-600 hover:bg-white hover:text-slate-950'
+                  }`}
+                >
+                  FB Long 4:5
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAspectRatio('16:9')}
+                  aria-pressed={aspectRatio === '16:9'}
+                  className={`min-h-[42px] rounded-lg px-2.5 py-2 text-xs font-semibold transition-all duration-150 sm:text-sm ${
+                    aspectRatio === '16:9'
+                      ? 'btn-studio-primary rounded-lg'
+                      : 'whitespace-nowrap text-slate-600 hover:bg-white hover:text-slate-950'
+                  }`}
+                >
+                  YouTube 16:9
+                </button>
+              </div>
+
+              <div className="text-right text-xs font-bold text-emerald-700">
+                নির্বাচিত সময়:{' '}
+                <span className="font-mono-num rounded-lg bg-emerald-50 px-2 py-1 text-emerald-900">
+                  {durationSec < 60
+                    ? `${durationSec} সেকেন্ড`
+                    : `${Math.round((durationSec / 60) * 10) / 10} মিনিট`}
+                </span>{' '}
+                <span className="text-slate-500">
+                  (প্রায় {Math.max(4, Math.min(34, Math.round(durationSec / 14)))} দৃশ্য)
+                </span>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
               {([
-                { sec: 120 as const, label: '2 Min' },
-                { sec: 150 as const, label: '2.5 Min' },
-                { sec: 180 as const, label: '3 Min' },
+                { sec: 30, label: '৩০ সে. (সর্বনিম্ন)' },
+                { sec: 60, label: '১ মি.' },
+                { sec: 120, label: '২ মি.' },
+                { sec: 180, label: '৩ মি.' },
+                { sec: 300, label: '৫ মি.' },
+                { sec: 420, label: '৭ মি.' },
+                { sec: 480, label: '৮ মি. (সর্বোচ্চ)' },
               ]).map((opt) => (
                 <button
                   key={opt.sec}
                   type="button"
                   onClick={() => setDurationSec(opt.sec)}
-                  className={`font-mono-num min-h-[42px] rounded-xl border px-3.5 text-xs font-semibold transition-all duration-150 ${
+                  className={`font-mono-num min-h-[36px] rounded-xl border px-3 text-xs font-semibold transition-all duration-150 ${
                     durationSec === opt.sec
-                      ? 'border-emerald-500 bg-emerald-50 text-emerald-800 shadow-xs'
-                      : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:text-slate-950'
+                      ? 'border-emerald-600 bg-emerald-600 text-white shadow-xs'
+                      : 'border-slate-200 bg-white text-slate-700 hover:border-emerald-300 hover:text-slate-950'
                   }`}
                 >
                   {opt.label}
                 </button>
               ))}
+            </div>
+
+            <div className="flex items-center gap-3 pt-1">
+              <span className="font-mono-num shrink-0 text-[11px] font-bold text-slate-500">
+                ৩০ সে.
+              </span>
+              <input
+                type="range"
+                aria-label="ভিডিওর সময়সীমা নির্বাচন করুন (৩০ সেকেন্ড থেকে ৮ মিনিট)"
+                min={30}
+                max={480}
+                step={30}
+                value={durationSec}
+                onChange={(e) => setDurationSec(Number(e.target.value))}
+                className="h-2 w-full cursor-pointer accent-emerald-600"
+              />
+              <span className="font-mono-num shrink-0 text-[11px] font-bold text-slate-500">
+                ৮ মি.
+              </span>
             </div>
           </div>
 
@@ -1426,15 +1707,20 @@ export function VideoMakerSection({
             {isGeneratingStory ? (
               <>
                 <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
-                <span>২-৩ মিনিটের গল্প, ন্যাচারাল ভয়েস ও ভিডিও তৈরি হচ্ছে...</span>
+                <span>
+                  {durationSec < 60
+                    ? `${durationSec} সেকেন্ডের`
+                    : `${Math.round((durationSec / 60) * 10) / 10} মিনিটের`}{' '}
+                  গল্প, নতুন ক্যারেক্টার ও ভয়েস তৈরি হচ্ছে...
+                </span>
               </>
             ) : (
               <>
                 <Film className="h-5 w-5" aria-hidden="true" />
                 <span>
                   {autoPublishAfterBuild
-                    ? `VIDEO BANANO + AUTO POST (${Math.round((durationSec / 60) * 10) / 10} Min)`
-                    : `VIDEO BANANO (${Math.round((durationSec / 60) * 10) / 10} Min ${aspectRatio})`}
+                    ? `VIDEO BANANO + AUTO POST (${durationSec < 60 ? `${durationSec}s` : `${Math.round((durationSec / 60) * 10) / 10} Min`})`
+                    : `VIDEO BANANO (${durationSec < 60 ? `${durationSec}s` : `${Math.round((durationSec / 60) * 10) / 10} Min`} ${aspectRatio})`}
                 </span>
               </>
             )}
@@ -1466,10 +1752,14 @@ export function VideoMakerSection({
                   <p className="text-xs leading-relaxed text-slate-600">
                     ডিফল্টভাবে সাইট নিজেই সুন্দর ভয়েস বানায়। চাইলে কারো ১০-২০ সেকেন্ডের র ভয়েজ দিলে সেই স্টাইলের কাছাকাছি কণ্ঠে ভিডিওর ভয়েজ লাগিয়ে দেবে।
                   </p>
-                  {voiceProfile && (
+                  {(voiceProfile || customVoiceBlob) && (
                     <button
                       type="button"
-                      onClick={() => onChangeVoiceProfile(null)}
+                      onClick={() => {
+                        onChangeVoiceProfile(null);
+                        setCustomVoiceBlob(null);
+                        setUseDirectOwnVoice(false);
+                      }}
                       className="btn-studio-danger px-2.5 py-1 text-xs"
                     >
                       <X className="h-3 w-3" aria-hidden="true" />
@@ -1505,7 +1795,7 @@ export function VideoMakerSection({
                   >
                     <Mic className="h-4 w-4" aria-hidden="true" />
                     <span>
-                      {isMicRecording ? 'রেকর্ডিং থামান (ম্যাচ করুন)' : 'মাইকে ১০ সেকেন্ড বলুন'}
+                      {isMicRecording ? 'রেকর্ডিং থামান (ম্যাচ করুন)' : 'মাইকে কথা বলুন'}
                     </span>
                   </button>
 
@@ -1516,6 +1806,23 @@ export function VideoMakerSection({
                     </span>
                   )}
                 </div>
+
+                {customVoiceBlob && (
+                  <label className="mt-3 flex cursor-pointer items-center justify-between gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs font-bold text-amber-950">
+                    <span className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={useDirectOwnVoice}
+                        onChange={(e) => setUseDirectOwnVoice(e.target.checked)}
+                        className="h-4 w-4 accent-emerald-600"
+                      />
+                      <span>🎙️ নিজের আসল গলা সরাসরি চরিত্রের মুখে দিন (Lip-Sync 1:1)</span>
+                    </span>
+                    <span className="text-[11px] font-semibold text-emerald-700">
+                      {useDirectOwnVoice ? 'সরাসরি চালু' : 'AI ম্যাচ চালু'}
+                    </span>
+                  </label>
+                )}
 
                 {voiceProfile && (
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-300 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-900">
@@ -1604,7 +1911,7 @@ export function VideoMakerSection({
               <canvas
                 ref={canvasRef}
                 className={
-                  aspectRatio === '9:16'
+                  aspectRatio === '9:16' || aspectRatio === '4:5'
                     ? 'h-[440px] w-auto max-w-full rounded-lg object-contain'
                     : 'aspect-video w-full rounded-lg object-contain'
                 }
@@ -1765,6 +2072,69 @@ export function VideoMakerSection({
             </div>
           </div>
 
+          {/* 3 Auto Viral High-CTR Thumbnails Gallery */}
+          {thumbnailOptions.length > 0 && (
+            <div className="studio-subpanel p-4">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    🖼️ ৩টি অটো থাম্বনেইল অপশন (PNG ডাউনলোড)
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    প্রতি ভিডিওর চরিত্র ও দৃশ্য অনুযায়ী ৩টি হাই-CTR থাম্বনেইল
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setThumbnailOptions(
+                      generateThreeVideoThumbnails({
+                        title: title || topic || 'Bangla Video Story',
+                        topic: topic || title,
+                        visualSeed,
+                        castRoster,
+                        styleMode,
+                      })
+                    )
+                  }
+                  className="btn-studio-secondary min-h-[32px] rounded-lg px-2.5 text-xs"
+                >
+                  <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                  <span>রিফ্রেশ</span>
+                </button>
+              </div>
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                {thumbnailOptions.map((thumb, idx) => (
+                  <div
+                    key={thumb.id}
+                    className="overflow-hidden rounded-xl border border-slate-200 bg-white"
+                  >
+                    {thumb.dataUrl && (
+                      <img
+                        src={thumb.dataUrl}
+                        alt={thumb.label}
+                        className="aspect-video w-full object-cover"
+                      />
+                    )}
+                    <div className="p-2">
+                      <p className="truncate text-[11px] font-bold text-slate-800">
+                        {thumb.label}
+                      </p>
+                      <a
+                        href={thumb.dataUrl}
+                        download={`entire-creator-thumb-${idx + 1}.png`}
+                        className="mt-1.5 inline-flex w-full items-center justify-center gap-1 rounded-lg bg-[#0FA47A] px-2 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700"
+                      >
+                        <Download className="h-3 w-3" aria-hidden="true" />
+                        <span>ডাউনলোড PNG</span>
+                      </a>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* Recording Progress Bar */}
           {isRecording && (
             <div className="rounded-xl border border-emerald-300 bg-emerald-50 p-4">
@@ -1805,7 +2175,7 @@ export function VideoMakerSection({
                 ) : (
                   <Download className="h-4 w-4" aria-hidden="true" />
                 )}
-                <span>HD ডাউনলোড (&lt;১ মিনিট)</span>
+                <span>HD ডাউনলোড (Fast MP4)</span>
               </button>
 
               <button
@@ -1822,7 +2192,7 @@ export function VideoMakerSection({
             </div>
             <p className="text-[11px] text-slate-500">
               {isPro4K
-                ? '✅ Pro অ্যাক্টিভ: Watermark ছাড়াই 4K MP4 এক্সপোর্ট হবে (<১ মিনিটে)।'
+                ? '✅ Pro অ্যাক্টিভ: Watermark ছাড়াই 4K MP4 এক্সপোর্ট হবে।'
                 : 'ফ্রি ডাউনলোডে নিচে ছোট করে "Entire Creator" থাকবে — Pro নিলে Watermark ছাড়াই 4K হবে।'}
             </p>
 

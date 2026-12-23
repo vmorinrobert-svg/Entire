@@ -98,7 +98,8 @@ export function MobileBottomNav({
   }
 
   // Photos 1, 3, 4, 5 unified 5-button Emerald bottom navigation
-  const isHome = activeScreen === 'home' || activeScreen === 'studio';
+  const isHome =
+    activeScreen === 'home' || activeScreen === 'studio' || activeScreen.startsWith('tool_');
   const isExploreOrBazar = activeScreen === 'publish' || activeScreen === 'competition';
 
   return (

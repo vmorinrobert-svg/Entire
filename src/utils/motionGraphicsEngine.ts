@@ -34,7 +34,7 @@ export interface MotionGraphicsOverlayParams {
   phase?: 'hook' | 'story' | 'twist' | 'lesson';
   isTalking: boolean;
   voiceLevel?: number; // Real-time 0..1 audio amplitude envelope!
-  aspectRatio: '9:16' | '16:9';
+  aspectRatio: '9:16' | '16:9' | '4:5';
   customPhoto?: HTMLImageElement | null;
   mode?:
     | 'story'
