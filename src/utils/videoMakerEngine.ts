@@ -24,7 +24,11 @@ import {
   startStudioMusicTrack,
   type MusicMixClip,
 } from './fastVideoExporter';
-import { drawSceneTransitionRibbon } from './motionGraphicsEngine';
+import {
+  compositeCrossSceneTransition,
+  drawSceneTransitionRibbon,
+  drawScriptBeatTransitionCue,
+} from './motionGraphicsEngine';
 import {
   decodeCustomUserVoiceForVideo,
   inferSegmentVoiceRole,
@@ -394,6 +398,30 @@ export interface VideoFrameRenderParams {
   styleMode?: VideoRenderStyle;
 }
 
+let transitionScratchCanvas: HTMLCanvasElement | OffscreenCanvas | null = null;
+
+function getTransitionScratchCanvas(
+  width: number,
+  height: number
+): HTMLCanvasElement | OffscreenCanvas | null {
+  try {
+    if (!transitionScratchCanvas) {
+      if (typeof document !== 'undefined') {
+        transitionScratchCanvas = document.createElement('canvas');
+      } else if (typeof OffscreenCanvas !== 'undefined') {
+        transitionScratchCanvas = new OffscreenCanvas(width, height);
+      }
+    }
+    if (transitionScratchCanvas) {
+      if (transitionScratchCanvas.width !== width) transitionScratchCanvas.width = width;
+      if (transitionScratchCanvas.height !== height) transitionScratchCanvas.height = height;
+    }
+    return transitionScratchCanvas;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Renders a frame using animated 3D Pixar-style or 2D Bangladeshi explainer scenes
  * paired with synced Bangla subtitles, real Bangladeshi places & AI Director effects.
@@ -466,47 +494,78 @@ export function renderVideoFrame({
 
   ctx.clearRect(0, 0, width, height);
 
-  const customImg = customImages[sceneSlotIdx];
-  const didPushCamera = applyAiDirectorPreTransform(
-    ctx,
-    width,
-    height,
-    activeCue,
-    localProgress,
-    clampedTime
-  );
-  if (customImg && customImg.complete && customImg.naturalWidth > 0) {
-    const zoom = 1.03 + localProgress * 0.1;
-    const panX = (activeIdx % 2 === 0 ? 1 : -1) * (localProgress - 0.5) * 30;
-    drawCustomPhotoCover(ctx, customImg, width, height, zoom, panX);
-  } else {
-    drawCartoonScene(
-      ctx,
+  const renderBackgroundForSegment = (
+    targetCtx: CanvasRenderingContext2D,
+    segIdx: number,
+    segLocalProgress: number
+  ) => {
+    const seg = storySegments?.[segIdx];
+    const sent = sentences[segIdx] || sentences[0];
+    const emo: EmotionId = sent?.emotion.id || 'neutral';
+    const slotIdx = seg ? seg.sceneIndex % scenes.length : segIdx % scenes.length;
+    const cue = aiDirector
+      ? seg?.directorCue ||
+        sent?.directorCue || {
+          camera: emo === 'sad' ? 'zoom_in' : emo === 'angry' ? 'shake' : 'pan_left',
+          effect: emo === 'sad' ? 'tears' : emo === 'happy' ? 'sparkles' : 'none',
+        }
+      : undefined;
+
+    const customImg = customImages[slotIdx];
+    const pushed = applyAiDirectorPreTransform(
+      targetCtx,
       width,
       height,
-      scenes[sceneSlotIdx]?.sceneIndex ?? sceneSlotIdx,
-      clampedTime,
-      activeEmotion,
-      isTalking,
-      {
-        visualSeed: visualSeed ?? 101,
-        localProgress,
-        scriptText: activeSentence?.text || '',
-        voiceLevel,
-        stageCast: activeCue?.stageCast,
-        castRoster,
-        styleMode,
-        placeType: activeCue?.placeType,
-        lightingMood: activeCue?.lightingMood,
-        cameraAngle: activeCue?.cameraAngle,
-        uniqueEffect: activeCue?.uniqueEffect,
-        infoBox: activeCue?.infoBox,
-        phase: activeSeg?.phase,
-      }
+      cue,
+      segLocalProgress,
+      clampedTime
     );
-  }
-  if (didPushCamera) {
-    ctx.restore();
+    if (customImg && customImg.complete && customImg.naturalWidth > 0) {
+      const zoom = 1.03 + segLocalProgress * 0.1;
+      const panX = (segIdx % 2 === 0 ? 1 : -1) * (segLocalProgress - 0.5) * 30;
+      drawCustomPhotoCover(targetCtx, customImg, width, height, zoom, panX);
+    } else {
+      drawCartoonScene(
+        targetCtx,
+        width,
+        height,
+        scenes[slotIdx]?.sceneIndex ?? slotIdx,
+        clampedTime,
+        emo,
+        isTalking,
+        {
+          visualSeed: visualSeed ?? 101,
+          localProgress: segLocalProgress,
+          scriptText: sent?.text || '',
+          voiceLevel,
+          stageCast: cue?.stageCast,
+          castRoster,
+          styleMode,
+          placeType: cue?.placeType,
+          lightingMood: cue?.lightingMood,
+          cameraAngle: cue?.cameraAngle,
+          uniqueEffect: cue?.uniqueEffect,
+          infoBox: cue?.infoBox,
+          phase: seg?.phase,
+        }
+      );
+    }
+    if (pushed) {
+      targetCtx.restore();
+    }
+  };
+
+  renderBackgroundForSegment(ctx, activeIdx, localProgress);
+
+  // True dual-scene optical transition when switching from one script segment to the next
+  if (activeIdx > 0 && localProgress > 0 && localProgress < 0.16) {
+    const scratch = getTransitionScratchCanvas(width, height);
+    const scratchCtx = scratch?.getContext('2d') as CanvasRenderingContext2D | null;
+    if (scratch && scratchCtx) {
+      scratchCtx.clearRect(0, 0, width, height);
+      renderBackgroundForSegment(scratchCtx, activeIdx - 1, 0.99);
+      compositeCrossSceneTransition(ctx, scratch, width, height, localProgress, activeIdx);
+    }
   }
 
   // Subtle bottom readability fade only behind subtitles — keep upper 70% crystal clear & bright!
@@ -520,17 +579,27 @@ export function renderVideoFrame({
   const isVertical = aspectRatio === '9:16' || aspectRatio === '4:5';
   const padX = isVertical ? 44 : 72;
 
-  // Keep clean scene-to-scene transition ribbon only (NO floating mouse cursors or unrequested top banners)
+  const prevSeg = activeIdx > 0 ? storySegments?.[activeIdx - 1] : undefined;
+  const prevSentence = activeIdx > 0 ? sentences[activeIdx - 1] : undefined;
+  const curPlace =
+    activeCue?.placeType || inferRealPlaceFromScript(activeSentence?.text || '', activeIdx);
+  const prevPlace =
+    prevSeg?.directorCue?.placeType ||
+    prevSentence?.directorCue?.placeType ||
+    (prevSentence ? inferRealPlaceFromScript(prevSentence.text || '', activeIdx - 1) : curPlace);
+  const changedChapterOrPlace =
+    activeIdx > 0 &&
+    (curPlace !== prevPlace || activeSeg?.phase !== prevSeg?.phase || activeIdx % 2 === 1);
+
   drawSceneTransitionRibbon(ctx, width, height, localProgress, activeIdx);
+  drawScriptBeatTransitionCue(ctx, width, height, localProgress, activeIdx, {
+    phase: activeSeg?.phase,
+    placeType: curPlace,
+    changedChapterOrPlace,
+    isVertical,
+  });
 
-  // Smooth cinema dissolve flash on first 0.35s of a segment
-  if (localProgress > 0 && localProgress < 0.045) {
-    const fadeAlpha = (1 - localProgress / 0.045) * 0.28;
-    ctx.fillStyle = `rgba(11, 13, 17, ${fadeAlpha.toFixed(3)})`;
-    ctx.fillRect(0, 0, width, height);
-  }
-
-  // Karaoke Word-Highlight Glass Subtitle Box
+  // Karaoke Word-Highlight Glass Subtitle Box with smooth kinetic swap on script change
   if (activeSentence) {
     const fontSize = isVertical ? 34 : 30;
     ctx.font = `700 ${fontSize}px "Hind Siliguri", sans-serif`;
@@ -546,9 +615,14 @@ export function renderVideoFrame({
     const boxPadY = 20;
     const boxHeight = subData.lines.length * lineHeight + boxPadY * 2 + 34;
     const bottomOffset = styleMode === '2d_explainer' ? (isVertical ? 112 : 66) : isVertical ? 94 : 48;
-    const boxY = height - boxHeight - bottomOffset;
+    const swapT =
+      localProgress > 0 && localProgress < 0.1
+        ? 1 - Math.pow(1 - localProgress / 0.1, 3)
+        : 1;
+    const boxY = height - boxHeight - bottomOffset + (1 - swapT) * 14;
 
     ctx.save();
+    ctx.globalAlpha = 0.25 + 0.75 * swapT;
     ctx.fillStyle = 'rgba(10, 13, 19, 0.88)';
     ctx.strokeStyle = 'rgba(16, 185, 129, 0.52)';
     ctx.lineWidth = 2;

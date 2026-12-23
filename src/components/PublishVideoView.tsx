@@ -10,7 +10,7 @@ import {
   Upload,
   X,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type {
   AppPageScreen,
   BazarVideoItem,
@@ -18,13 +18,20 @@ import type {
 } from '../types/bazar';
 import { publishBazarVideo, uploadMediaFile } from '../utils/bazarApi';
 
+export interface PublishPreloadedVideoPayload {
+  id?: string;
+  title: string;
+  description?: string;
+  category?: string;
+  thumbnailDataUrl?: string;
+  blob?: Blob;
+  blobUrl?: string;
+}
+
 interface PublishVideoViewProps {
   profile: CreatorProfileState;
-  latestStudioVideo?: {
-    title: string;
-    blobUrl?: string;
-    blob?: Blob;
-  } | null;
+  latestStudioVideo?: PublishPreloadedVideoPayload | null;
+  preloadedVideo?: PublishPreloadedVideoPayload | null;
   onBack: () => void;
   onNavigate: (screen: AppPageScreen) => void;
   onPublished: (item: BazarVideoItem, profile: CreatorProfileState) => void;
@@ -43,6 +50,7 @@ const PUBLISH_CATEGORIES = [
 export function PublishVideoView({
   profile,
   latestStudioVideo,
+  preloadedVideo,
   onBack,
   onNavigate,
   onPublished,
@@ -69,6 +77,64 @@ export function PublishVideoView({
   const [successMsg, setSuccessMsg] = useState('');
   const [copiedBkash, setCopiedBkash] = useState(false);
   const [showHelp, setShowHelp] = useState(false);
+  const [draftNotice, setDraftNotice] = useState('');
+  const preloadedKeyRef = useRef<string>('');
+
+  useEffect(() => {
+    if (!preloadedVideo) return;
+    const key = `${preloadedVideo.id || preloadedVideo.title}-${Boolean(preloadedVideo.blob)}`;
+    if (key === preloadedKeyRef.current) return;
+    preloadedKeyRef.current = key;
+
+    if (preloadedVideo.title) {
+      setTitle(preloadedVideo.title.slice(0, 100));
+    }
+    if (preloadedVideo.description) {
+      setDescription(preloadedVideo.description);
+    }
+    if (preloadedVideo.category && PUBLISH_CATEGORIES.includes(preloadedVideo.category)) {
+      setCategory(preloadedVideo.category);
+    }
+
+    if (preloadedVideo.thumbnailDataUrl) {
+      setThumbnailUrl(preloadedVideo.thumbnailDataUrl);
+      void fetch(preloadedVideo.thumbnailDataUrl)
+        .then((res) => res.blob())
+        .then((thumbBlob) => uploadMediaFile(thumbBlob, 'saved-thumbnail.jpg'))
+        .then((uploaded) => {
+          setThumbnailUrl(uploaded.url);
+        })
+        .catch(() => {
+          // keep data URL fallback if upload fails
+        });
+    }
+
+    if (preloadedVideo.blob) {
+      setDraftNotice('');
+      setErrorMsg('');
+      setIsUploadingVideo(true);
+      setUploadPercent(0);
+      setVideoName(`${preloadedVideo.title || 'saved-video'}.mp4`);
+      setVideoSizeMb(`${(preloadedVideo.blob.size / (1024 * 1024)).toFixed(1)} MB`);
+      void uploadMediaFile(
+        preloadedVideo.blob,
+        `${preloadedVideo.title || 'saved-video'}.mp4`,
+        (pct) => setUploadPercent(pct)
+      )
+        .then((uploaded) => {
+          setVideoUrl(uploaded.url);
+          setUploadPercent(100);
+        })
+        .catch((err) => {
+          setErrorMsg(err instanceof Error ? err.message : 'সেভ করা ভিডিও আপলোড ব্যর্থ হয়েছে।');
+        })
+        .finally(() => {
+          setIsUploadingVideo(false);
+        });
+    } else {
+      setDraftNotice('টাইটেল, বিবরণ ও থাম্বনেইল লোড হয়েছে — এখন নিচে আপনার ভিডিও ফাইল (MP4) যুক্ত করে পাবলিশ করুন।');
+    }
+  }, [preloadedVideo]);
 
   const parsedPrice = Math.max(0, Number(priceStr || 0));
   const creatorShare = Math.round(parsedPrice * 0.67 * 100) / 100;
@@ -240,6 +306,12 @@ export function PublishVideoView({
           >
             ভিডিও বাজারে দেখুন →
           </button>
+        </div>
+      )}
+
+      {draftNotice && (
+        <div className="mb-4 rounded-2xl border border-amber-300 bg-amber-50 p-3.5 text-xs font-bold text-amber-900">
+          {draftNotice}
         </div>
       )}
 

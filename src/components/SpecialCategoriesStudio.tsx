@@ -1,5 +1,7 @@
 import {
   Baby,
+  Bookmark,
+  Check,
   CheckCircle2,
   Crown,
   Download,
@@ -47,6 +49,11 @@ import {
   type VideoAspectRatio,
 } from '../utils/videoMakerEngine';
 
+import {
+  attachBlobToSavedVideo,
+  saveStudioVideoItem,
+} from '../utils/savedVideosStore';
+
 export type SpecialtyCategoryMode = 'school' | 'complaint' | 'islamic' | 'baby_rhyme';
 
 interface SpecialCategoriesStudioProps {
@@ -62,6 +69,7 @@ interface SpecialCategoriesStudioProps {
     title?: string;
     category?: string;
   }) => void;
+  onOpenSavedLibrary?: () => void;
   compactTopSpacing?: boolean;
 }
 
@@ -108,6 +116,7 @@ export function SpecialCategoriesStudio({
   isPro4K,
   onUnlockPro4K,
   onTrackAnalytics,
+  onOpenSavedLibrary,
   compactTopSpacing = false,
 }: SpecialCategoriesStudioProps) {
   const [selectedMode, setSelectedMode] = useState<SpecialtyCategoryMode>('school');
@@ -147,6 +156,9 @@ export function SpecialCategoriesStudio({
   const [isRecording, setIsRecording] = useState<boolean>(false);
   const [recordPct, setRecordPct] = useState<number>(0);
   const [recordLabel, setRecordLabel] = useState<string>('');
+  const [isSavingVideo, setIsSavingVideo] = useState<boolean>(false);
+  const [savedVideoId, setSavedVideoId] = useState<string | null>(null);
+  const lastExportBlobRef = useRef<{ blob: Blob; extension: string } | null>(null);
 
   const thumbCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const videoCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -472,6 +484,8 @@ export function SpecialCategoriesStudio({
         throw new Error(pkg.error || 'বিশেষ ভিডিও স্ক্রিপ্ট তৈরি করা যায়নি।');
       }
       setActivePackage(pkg);
+      setSavedVideoId(null);
+      lastExportBlobRef.current = null;
       setIsGenerating(false);
       onTrackAnalytics?.({
         event: 'video_created',
@@ -482,6 +496,37 @@ export function SpecialCategoriesStudio({
     } catch (err) {
       setIsGenerating(false);
       setNotice(err instanceof Error ? err.message : 'ভিডিও তৈরি করা যায়নি।');
+    }
+  };
+
+  const handleSaveSpecialVideo = async () => {
+    if (!activePackage) return;
+    setIsSavingVideo(true);
+    try {
+      const thumbShot =
+        thumbDataUrl || videoCanvasRef.current?.toDataURL('image/jpeg', 0.85);
+      const saved = await saveStudioVideoItem(
+        {
+          id: savedVideoId || undefined,
+          source: 'special',
+          title: activePackage.title,
+          description: activePackage.caption,
+          hashtags: activePackage.hashtags,
+          category: selectedMode,
+          aspectRatio,
+          durationSec: 32,
+          thumbnailDataUrl: thumbShot,
+          specialPackage: activePackage,
+          fileExtension: lastExportBlobRef.current?.extension || 'mp4',
+        },
+        lastExportBlobRef.current?.blob
+      );
+      setSavedVideoId(saved.id);
+      setNotice('ভিডিওটি "আমার সেভ" তালিকায় সেভ হয়েছে — পরে যেকোনো সময় ডাউনলোড বা পোস্ট করতে পারবেন।');
+    } catch {
+      setNotice('সেভ করতে সমস্যা হয়েছে। আবার চেষ্টা করুন।');
+    } finally {
+      setIsSavingVideo(false);
     }
   };
 
@@ -514,6 +559,11 @@ export function SpecialCategoriesStudio({
           setRecordLabel(label);
         },
       });
+
+      lastExportBlobRef.current = { blob: result.blob, extension: result.extension };
+      if (savedVideoId) {
+        void attachBlobToSavedVideo(savedVideoId, result.blob, result.extension);
+      }
 
       const url = URL.createObjectURL(result.blob);
       const a = document.createElement('a');
@@ -952,6 +1002,38 @@ export function SpecialCategoriesStudio({
                     <Crown className="h-4 w-4" aria-hidden="true" />
                     <span>{isPro4K ? '💎 4K তে ডাউনলোড করো' : '4K তে ডাউনলোড করো - Pro নাও'}</span>
                   </button>
+                </div>
+
+                {/* Save Button Directly Under Video */}
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2.5">
+                  <button
+                    type="button"
+                    disabled={isSavingVideo}
+                    onClick={() => void handleSaveSpecialVideo()}
+                    className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-3.5 text-xs font-bold transition-colors ${
+                      savedVideoId
+                        ? 'border border-emerald-300 bg-emerald-50 text-emerald-800'
+                        : 'bg-slate-900 text-white hover:bg-slate-800'
+                    }`}
+                  >
+                    {isSavingVideo ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                    ) : savedVideoId ? (
+                      <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                    ) : (
+                      <Bookmark className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                    <span>{savedVideoId ? 'সেভ হয়েছে (Saved)' : 'সেভ করুন'}</span>
+                  </button>
+                  {onOpenSavedLibrary && (
+                    <button
+                      type="button"
+                      onClick={onOpenSavedLibrary}
+                      className="text-xs font-bold text-emerald-700 underline underline-offset-4 hover:text-emerald-800"
+                    >
+                      সেভ তালিকা দেখুন (ডাউনলোড / পোস্ট) →
+                    </button>
+                  )}
                 </div>
               </>
             ) : (

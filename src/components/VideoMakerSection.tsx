@@ -1,7 +1,13 @@
 import {
+  ArrowDown,
+  ArrowUp,
   AudioLines,
+  Bookmark,
   CalendarClock,
+  Check,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clapperboard,
   Crown,
   Download,
@@ -10,10 +16,13 @@ import {
   ImagePlus,
   KeyRound,
   Loader2,
+  MapPin,
   Mic,
   Music,
   Pause,
+  Pencil,
   Play,
+  Plus,
   RefreshCw,
   Send,
   Sparkles,
@@ -27,6 +36,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AnalyzedSentence,
   CharacterAppearance,
+  EmotionId,
+  RealPlaceType,
   ScheduledPostItem,
   StudioMusicMood,
   VideoRenderStyle,
@@ -37,11 +48,16 @@ import type {
 import { createVideoCharacterRoster } from '../utils/cartoonRenderer';
 import { decodeCustomUserVoiceForVideo } from '../utils/sfxAndVoiceManager';
 import {
+  attachBlobToSavedVideo,
+  saveStudioVideoItem,
+  type SavedStudioVideoItem,
+} from '../utils/savedVideosStore';
+import {
   generateThreeVideoThumbnails,
   type GeneratedThumbnailOption,
 } from '../utils/thumbnailGenerator';
 import { sampleVoiceLevel } from '../utils/voiceEnvelope';
-import { EMOTION_PROFILES } from '../utils/emotionEngine';
+import { EMOTION_PROFILES, SELECTABLE_EMOTIONS } from '../utils/emotionEngine';
 import {
   connectFacebookPageByToken,
   FB_ACCESS_TOKEN,
@@ -104,6 +120,21 @@ export interface ExternalInjectedStoryPackage {
   durationSec?: number;
 }
 
+const PLACE_SELECT_OPTIONS: Array<{ value: 'auto' | RealPlaceType; label: string }> = [
+  { value: 'auto', label: 'অটো লোকেশন (গল্প অনুযায়ী)' },
+  { value: 'bari', label: 'বাড়ি ও উঠান' },
+  { value: 'rasta', label: 'রাস্তা ও রিকশা' },
+  { value: 'dokan', label: 'দোকান ও চায়ের স্টল' },
+  { value: 'bazar', label: 'ব্যস্ত বাজার' },
+  { value: 'jongol', label: 'জঙ্গল ও অরণ্য' },
+  { value: 'office', label: 'অফিস ও ডেস্ক' },
+  { value: 'school', label: 'স্কুল ও ক্লাসরুম' },
+  { value: 'nodi', label: 'নদী ও ঘাট' },
+  { value: 'khet', label: 'সবুজ ফসলের ক্ষেত' },
+  { value: 'hospital', label: 'হাসপাতাল ও ক্লিনিক' },
+  { value: 'cold_storage', label: 'গোডাউন ও স্টোর' },
+];
+
 interface VideoMakerSectionProps {
   voiceText: string;
   analyzedSentences: AnalyzedSentence[];
@@ -125,6 +156,8 @@ interface VideoMakerSectionProps {
   googleApiKey: string;
   voiceProfile?: VoiceReferenceProfile | null;
   onChangeVoiceProfile: (profile: VoiceReferenceProfile | null) => void;
+  onOpenSavedLibrary?: () => void;
+  onSaveSuccess?: (item: SavedStudioVideoItem) => void;
   compactTopSpacing?: boolean;
 }
 
@@ -145,6 +178,8 @@ export function VideoMakerSection({
   googleApiKey,
   voiceProfile = null,
   onChangeVoiceProfile,
+  onOpenSavedLibrary,
+  onSaveSuccess,
   compactTopSpacing = false,
 }: VideoMakerSectionProps) {
   const [topic, setTopic] = useState<string>('Gorib cheler borolok howar golpo');
@@ -194,6 +229,9 @@ export function VideoMakerSection({
   const [useDirectOwnVoice, setUseDirectOwnVoice] = useState<boolean>(false);
   const [thumbnailOptions, setThumbnailOptions] = useState<GeneratedThumbnailOption[]>([]);
   const [autoPublishAfterBuild, setAutoPublishAfterBuild] = useState<boolean>(false);
+  const [isSavingVideo, setIsSavingVideo] = useState<boolean>(false);
+  const [savedVideoInfo, setSavedVideoInfo] = useState<SavedStudioVideoItem | null>(null);
+  const [editingSegIdx, setEditingSegIdx] = useState<number | null>(null);
 
   // Facebook Token & Auto-Discovered Page (no manual Page ID needed)
   const [fbAccessToken, setFbAccessToken] = useState<string>(() => {
@@ -303,9 +341,10 @@ export function VideoMakerSection({
     }
   }, [title, topic, visualSeed, castRoster, styleMode, storySegments.length]);
 
-  // Invalidate cached video blob if inputs change
+  // Invalidate cached video blob and saved badge if inputs change
   useEffect(() => {
     setRecordedVideo(null);
+    setSavedVideoInfo(null);
   }, [
     storySegments,
     voiceText,
@@ -401,6 +440,33 @@ export function VideoMakerSection({
     setIsPreviewPlaying(false);
   }, []);
 
+  const handleRegenerateCast = useCallback(() => {
+    const nextSeed =
+      Math.floor(Date.now() % 1000000) + Math.floor(Math.random() * 9000 + 1000);
+    const nextRoster = createVideoCharacterRoster(nextSeed);
+    setVisualSeed(nextSeed);
+    setCastRoster(nextRoster);
+  }, []);
+
+  const handleSeekPreview = useCallback(
+    (nextSecRaw: number) => {
+      const safeSec = Math.max(0, Math.min(durationSec, nextSecRaw));
+      if (isPreviewPlaying) {
+        stopPreviewPlayback();
+      }
+      const totalSegs = Math.max(1, activeVideoSentences.length);
+      const ratio = durationSec > 0 ? safeSec / durationSec : 0;
+      const exactSegFloat = ratio * totalSegs;
+      const nextIdx = Math.max(0, Math.min(totalSegs - 1, Math.floor(exactSegFloat)));
+      const localProgress = Math.max(0, Math.min(0.99, exactSegFloat - nextIdx));
+      syncedIndexRef.current = nextIdx;
+      syncedProgressRef.current = localProgress;
+      setActivePreviewIndex(nextIdx);
+      setPreviewCurrentSec(safeSec);
+    },
+    [activeVideoSentences.length, durationSec, isPreviewPlaying, stopPreviewPlayback]
+  );
+
   useEffect(() => {
     const onStopPreview = () => {
       stopPreviewPlayback();
@@ -463,6 +529,7 @@ export function VideoMakerSection({
     styleMode,
     scenes,
     previewCurrentSec,
+    activePreviewIndex,
     durationSec,
     activeVideoSentences,
     storySegments,
@@ -765,6 +832,12 @@ export function VideoMakerSection({
     setHashtags(externalStoryPackage.hashtags);
     setTopic(externalStoryPackage.title);
     setMetadataLockedByUser(true);
+    setEditingSegIdx(null);
+    setSavedVideoInfo(null);
+    syncedIndexRef.current = 0;
+    syncedProgressRef.current = 0;
+    setPreviewCurrentSec(0);
+    setActivePreviewIndex(0);
     if (externalStoryPackage.durationSec) {
       setDurationSec(Math.min(480, Math.max(30, externalStoryPackage.durationSec)));
     } else if (externalStoryPackage.segments.length > 10) {
@@ -1105,6 +1178,9 @@ export function VideoMakerSection({
           durationSec: result.durationSec,
         };
         setRecordedVideo(cached);
+        if (savedVideoInfo) {
+          void attachBlobToSavedVideo(savedVideoInfo.id, result.blob, result.extension);
+        }
         setVideoNotice(null);
         return cached;
       } finally {
@@ -1180,6 +1256,177 @@ export function VideoMakerSection({
     } catch (err) {
       setVideoNotice(err instanceof Error ? err.message : 'ভিডিও ডাউনলোড করা যায়নি।');
     }
+  };
+
+  const handleSaveCurrentVideo = async () => {
+    const cleanTitle = (title || topic || 'আমার গল্পের ভিডিও').trim();
+    if (!activeVideoSentences.length && !storySegments.length) {
+      setVideoNotice('সেভ করার আগে [ VIDEO BANANO ] বাটনে চাপ দিয়ে ভিডিও তৈরি করুন।');
+      return;
+    }
+    setIsSavingVideo(true);
+    try {
+      const thumbShot =
+        thumbnailOptions[0]?.dataUrl ||
+        canvasRef.current?.toDataURL('image/jpeg', 0.85) ||
+        undefined;
+      const saved = await saveStudioVideoItem(
+        {
+          id: savedVideoInfo?.id,
+          source: 'story',
+          title: cleanTitle,
+          description: description || cleanTitle,
+          hashtags: hashtags || '#EntireCreator #BanglaGolpo',
+          category: 'গল্পের ভিডিও',
+          aspectRatio,
+          styleMode,
+          durationSec,
+          thumbnailDataUrl: thumbShot,
+          visualSeed,
+          castRoster,
+          storySegments,
+          fileExtension: recordedVideo?.extension || 'mp4',
+        },
+        recordedVideo?.blob
+      );
+      setSavedVideoInfo(saved);
+      onSaveSuccess?.(saved);
+      setVideoNotice(
+        recordedVideo?.blob
+          ? 'ভিডিও ফাইলসহ "আমার সেভ" তালিকায় সংরক্ষিত হয়েছে — যেকোনো সময় ডাউনলোড বা পোস্ট করতে পারবেন।'
+          : 'ভিডিও প্রজেক্টটি "আমার সেভ" তালিকায় সেভ হয়েছে — পরে এক ক্লিকে ডাউনলোড বা পোস্ট করতে পারবেন।'
+      );
+    } catch {
+      setVideoNotice('ভিডিও সেভ করতে সমস্যা হয়েছে। আবার চেষ্টা করুন।');
+    } finally {
+      setIsSavingVideo(false);
+    }
+  };
+
+  const handleSelectStoryBeat = useCallback(
+    (idx: number, playVoice = true) => {
+      const total = Math.max(1, storySegments.length);
+      const clampedIdx = Math.max(0, Math.min(total - 1, idx));
+      const sentence = activeVideoSentences[clampedIdx];
+      if (!sentence) return;
+
+      if (isPreviewPlaying) {
+        stopPreviewPlayback();
+      }
+      setHasBuiltPreview(true);
+      syncedIndexRef.current = clampedIdx;
+      // Set localProgress to 0.25 so the scene and script beat banner render cleanly after transition
+      syncedProgressRef.current = 0.25;
+      setActivePreviewIndex(clampedIdx);
+      const approxSec = Math.round(((clampedIdx + 0.25) / total) * durationSec);
+      setPreviewCurrentSec(Math.max(0, Math.min(durationSec, approxSec)));
+
+      if (playVoice) {
+        void voiceController.playSentences(
+          [sentence],
+          gender,
+          googleApiKey,
+          {
+            onStart: () => {},
+            onSentenceChange: () => {},
+            onAudioProgress: (_sIdx, prog) => {
+              syncedProgressRef.current = prog;
+            },
+            onAudioPlayingChange: (talking) => {
+              isAudioTalkingRef.current = talking;
+            },
+            onFinish: () => {
+              isAudioTalkingRef.current = false;
+            },
+            onError: () => {},
+          },
+          voiceProfile,
+          voiceRole,
+          languageRegion
+        );
+      }
+    },
+    [
+      activeVideoSentences,
+      durationSec,
+      gender,
+      googleApiKey,
+      isPreviewPlaying,
+      languageRegion,
+      stopPreviewPlayback,
+      storySegments.length,
+      voiceProfile,
+      voiceRole,
+    ]
+  );
+
+  const handleUpdateStorySegment = (
+    idx: number,
+    patch: { text?: string; emotionId?: EmotionId; placeType?: 'auto' | RealPlaceType }
+  ) => {
+    setStorySegments((prev) =>
+      prev.map((seg, i) => {
+        if (i !== idx) return seg;
+        const baseCue = seg.directorCue || {
+          camera: 'zoom_in',
+          effect: 'none',
+        };
+        const nextCue =
+          patch.placeType === undefined
+            ? seg.directorCue
+            : patch.placeType === 'auto'
+              ? { ...baseCue, placeType: undefined }
+              : { ...baseCue, placeType: patch.placeType };
+        return {
+          ...seg,
+          text: patch.text !== undefined ? patch.text : seg.text,
+          emotionId: patch.emotionId !== undefined ? patch.emotionId : seg.emotionId,
+          directorCue: nextCue,
+        };
+      })
+    );
+  };
+
+  const handleMoveStorySegment = (idx: number, dir: -1 | 1) => {
+    const targetIdx = idx + dir;
+    if (targetIdx < 0 || targetIdx >= storySegments.length) return;
+    setStorySegments((prev) => {
+      const copy = [...prev];
+      const temp = copy[idx];
+      copy[idx] = copy[targetIdx];
+      copy[targetIdx] = temp;
+      return copy.map((s, i) => ({ ...s, index: i }));
+    });
+    setEditingSegIdx(targetIdx);
+    setActivePreviewIndex(targetIdx);
+    syncedIndexRef.current = targetIdx;
+  };
+
+  const handleDeleteStorySegment = (idx: number) => {
+    if (storySegments.length <= 1) return;
+    setStorySegments((prev) =>
+      prev.filter((_, i) => i !== idx).map((s, i) => ({ ...s, index: i }))
+    );
+    setEditingSegIdx(null);
+    const nextIdx = Math.max(0, Math.min(storySegments.length - 2, idx));
+    setActivePreviewIndex(nextIdx);
+    syncedIndexRef.current = nextIdx;
+  };
+
+  const handleAddStorySegment = () => {
+    const newSeg: StorySegment = {
+      index: storySegments.length,
+      phase: storySegments.length === 0 ? 'hook' : 'story',
+      emotionId: 'sad',
+      sceneIndex: storySegments.length % 10,
+      text: 'নতুন সংলাপ এখানে লিখুন — ভিডিওর দৃশ্য সাথে সাথে বদলে যাবে।',
+    };
+    const nextIdx = storySegments.length;
+    setStorySegments((prev) => [...prev, newSeg]);
+    setEditingSegIdx(nextIdx);
+    syncedIndexRef.current = nextIdx;
+    syncedProgressRef.current = 0.25;
+    setActivePreviewIndex(nextIdx);
   };
 
   const handleConnectPage = async (): Promise<ConnectedFacebookPage | null> => {
@@ -1499,6 +1746,30 @@ export function VideoMakerSection({
                   {example}
                 </button>
               ))}
+            </div>
+
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 pt-2.5">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-600">
+                <span className="font-semibold text-slate-700">নতুন কাস্ট:</span>
+                {castRoster.slice(0, 6).map((member) => (
+                  <span key={member.id} className="inline-flex items-center gap-1.5">
+                    <span
+                      className="h-2.5 w-2.5 shrink-0 rounded-full border border-slate-300"
+                      style={{ backgroundColor: member.shirtColor }}
+                      aria-hidden="true"
+                    />
+                    <span className="font-medium text-slate-700">{member.roleLabel}</span>
+                  </span>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={handleRegenerateCast}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 transition-colors hover:border-emerald-400 hover:text-emerald-800"
+              >
+                <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                <span>নতুন ক্যারেক্টার ডিজাইন</span>
+              </button>
             </div>
           </div>
 
@@ -1917,73 +2188,257 @@ export function VideoMakerSection({
                 }
               />
             </div>
+
+            <div className="mt-3 flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-[#F8FAFC] px-3 py-2">
+              <span className="font-mono-num shrink-0 text-[11px] font-bold text-slate-700">
+                {formatClock(previewCurrentSec)}
+              </span>
+              <input
+                type="range"
+                aria-label="ভিডিও প্রিভিউ টাইমলাইন স্লাইডার"
+                min={0}
+                max={Math.max(1, durationSec)}
+                step={1}
+                value={Math.min(durationSec, Math.floor(previewCurrentSec))}
+                onChange={(e) => handleSeekPreview(Number(e.target.value))}
+                className="h-1.5 min-w-[140px] flex-1 cursor-pointer accent-emerald-600"
+              />
+              <span className="font-mono-num shrink-0 text-[11px] font-semibold text-slate-500">
+                {formatClock(durationSec)}
+              </span>
+              <span className="shrink-0 text-[11px] font-semibold text-emerald-700">
+                দৃশ্য {Math.min(Math.max(1, activeVideoSentences.length), activePreviewIndex + 1)}/
+                {Math.max(1, activeVideoSentences.length)}
+              </span>
+            </div>
+
+            {/* Save Button Directly Under Video Preview */}
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5">
+              <button
+                type="button"
+                disabled={isSavingVideo}
+                onClick={() => void handleSaveCurrentVideo()}
+                className={`inline-flex min-h-[40px] items-center gap-2 rounded-xl px-4 text-xs font-bold transition-colors ${
+                  savedVideoInfo
+                    ? 'border border-emerald-300 bg-emerald-50 text-emerald-800'
+                    : 'bg-slate-900 text-white hover:bg-slate-800'
+                }`}
+              >
+                {isSavingVideo ? (
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                ) : savedVideoInfo ? (
+                  <Check className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+                ) : (
+                  <Bookmark className="h-4 w-4" aria-hidden="true" />
+                )}
+                <span>{savedVideoInfo ? 'সেভ হয়েছে (Saved)' : 'ভিডিও সেভ করুন'}</span>
+              </button>
+
+              {onOpenSavedLibrary && (
+                <button
+                  type="button"
+                  onClick={onOpenSavedLibrary}
+                  className="text-xs font-bold text-emerald-700 underline underline-offset-4 hover:text-emerald-800"
+                >
+                  সেভ তালিকা দেখুন (ডাউনলোড / পোস্ট) →
+                </button>
+              )}
+            </div>
           </div>
 
-          {/* Generated Story Breakdown */}
+          {/* Generated Story Breakdown & Pro Inline Script Editor */}
           {storySegments.length > 0 && (
             <div className="studio-subpanel p-4">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-sm font-bold text-slate-900">
-                  তৈরি হওয়া গল্পের ধাপ ({storySegments.length}টি অংশ · ক্লিক করে ভয়েস শুনুন)
-                </h3>
-                <span className="text-xs text-slate-500">
-                  গল্পের সাথে ইমোশন অটো বদলাবে
-                </span>
+                <div>
+                  <h3 className="text-sm font-bold text-slate-900">
+                    স্ক্রিপ্ট সুইচার ও প্রো এডিটর ({storySegments.length}টি দৃশ্য)
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    যেকোনো লাইনে ক্লিক করলে ভিডিও ও ভয়েস স্মুথ ট্রানজিশনসহ বদলাবে
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={activePreviewIndex <= 0}
+                    onClick={() => handleSelectStoryBeat(activePreviewIndex - 1)}
+                    className="btn-studio-secondary min-h-[32px] px-2.5 text-xs disabled:opacity-40"
+                  >
+                    <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>আগের</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={activePreviewIndex >= storySegments.length - 1}
+                    onClick={() => handleSelectStoryBeat(activePreviewIndex + 1)}
+                    className="btn-studio-secondary min-h-[32px] px-2.5 text-xs disabled:opacity-40"
+                  >
+                    <span>পরের</span>
+                    <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleAddStorySegment}
+                    className="inline-flex min-h-[32px] items-center gap-1 rounded-lg bg-emerald-600 px-2.5 text-xs font-bold text-white hover:bg-emerald-700"
+                  >
+                    <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>নতুন লাইন</span>
+                  </button>
+                </div>
               </div>
 
-              <div className="max-h-[320px] space-y-2.5 overflow-y-auto pr-1">
+              <div className="max-h-[380px] space-y-2.5 overflow-y-auto pr-1">
                 {storySegments.map((seg, idx) => {
                   const em = EMOTION_PROFILES[seg.emotionId] || EMOTION_PROFILES.neutral;
                   const isCurrentSeg = hasBuiltPreview && activePreviewIndex === idx;
+                  const isEditing = editingSegIdx === idx;
+                  const selectedPlace = seg.directorCue?.placeType || 'auto';
+
                   return (
-                    <button
+                    <div
                       key={`${seg.index}-${seg.phase}`}
-                      type="button"
-                      onClick={() => {
-                        const sentence = activeVideoSentences[idx];
-                        if (sentence) {
-                          syncedIndexRef.current = idx;
-                          syncedProgressRef.current = 0;
-                          setActivePreviewIndex(idx);
-                          void voiceController.playSentences(
-                            [sentence],
-                            gender,
-                            googleApiKey,
-                            {
-                              onStart: () => {},
-                              onSentenceChange: () => {},
-                              onAudioProgress: (_sIdx, prog) => {
-                                syncedProgressRef.current = prog;
-                              },
-                              onAudioPlayingChange: (talking) => {
-                                isAudioTalkingRef.current = talking;
-                              },
-                              onFinish: () => {},
-                              onError: () => {},
-                            },
-                            voiceProfile,
-                            voiceRole,
-                            languageRegion
-                          );
-                        }
-                      }}
-                      className={`block w-full rounded-xl border p-3 text-left transition-colors ${
+                      className={`rounded-xl border p-3 transition-colors ${
                         isCurrentSeg
-                          ? 'border-emerald-500 bg-emerald-50'
-                          : 'border-slate-200 bg-white hover:border-emerald-400'
+                          ? 'border-emerald-500 bg-emerald-50/90'
+                          : 'border-slate-200 bg-white hover:border-emerald-300'
                       }`}
                     >
-                      <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-xs">
-                        <span className="font-bold text-emerald-700">
-                          {idx + 1}. {PHASE_LABELS[seg.phase]}
-                        </span>
-                        <span className={`flex items-center gap-1.5 font-semibold ${em.accentClass}`}>
-                          <span>{em.emoji} {em.label}</span>
-                          <Volume2 className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
-                        </span>
+                      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <button
+                          type="button"
+                          onClick={() => handleSelectStoryBeat(idx, true)}
+                          className="flex items-center gap-1.5 text-left font-bold text-emerald-700 hover:underline"
+                        >
+                          <span className="font-mono-num">{idx + 1}.</span>
+                          <span>{PHASE_LABELS[seg.phase]}</span>
+                          <Volume2 className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                        </button>
+
+                        <div className="flex items-center gap-2">
+                          <span className={`font-semibold ${em.accentClass}`}>
+                            {em.emoji} {em.label}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingSegIdx(isEditing ? null : idx);
+                              if (!isEditing) handleSelectStoryBeat(idx, false);
+                            }}
+                            className={`inline-flex min-h-[28px] items-center gap-1 rounded-lg border px-2 text-[11px] font-bold transition-colors ${
+                              isEditing
+                                ? 'border-emerald-600 bg-emerald-600 text-white'
+                                : 'border-slate-200 bg-slate-50 text-slate-700 hover:border-emerald-400'
+                            }`}
+                          >
+                            <Pencil className="h-3 w-3" aria-hidden="true" />
+                            <span>{isEditing ? 'সম্পন্ন' : 'এডিট'}</span>
+                          </button>
+                        </div>
                       </div>
-                      <p className="text-sm leading-relaxed text-slate-800">{seg.text}</p>
-                    </button>
+
+                      {isEditing ? (
+                        <div className="mt-2 space-y-2.5 border-t border-slate-200/80 pt-2.5">
+                          <textarea
+                            rows={2}
+                            value={seg.text}
+                            onChange={(e) =>
+                              handleUpdateStorySegment(idx, { text: e.target.value })
+                            }
+                            className="studio-input w-full resize-y p-2.5 text-sm leading-relaxed"
+                          />
+                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                            <div>
+                              <label className="mb-1 block text-[11px] font-semibold text-slate-600">
+                                ইমোশন / ভয়েস ভাব
+                              </label>
+                              <select
+                                value={seg.emotionId}
+                                onChange={(e) =>
+                                  handleUpdateStorySegment(idx, {
+                                    emotionId: e.target.value as EmotionId,
+                                  })
+                                }
+                                className="studio-input min-h-[36px] px-2.5 text-xs font-semibold"
+                              >
+                                {SELECTABLE_EMOTIONS.map((id) => {
+                                  const prof = EMOTION_PROFILES[id];
+                                  return (
+                                    <option key={id} value={id}>
+                                      {prof.emoji} {prof.label}
+                                    </option>
+                                  );
+                                })}
+                              </select>
+                            </div>
+                            <div>
+                              <label className="mb-1 flex items-center gap-1 text-[11px] font-semibold text-slate-600">
+                                <MapPin className="h-3 w-3 text-emerald-600" aria-hidden="true" />
+                                <span>দৃশ্যের লোকেশন</span>
+                              </label>
+                              <select
+                                value={selectedPlace}
+                                onChange={(e) =>
+                                  handleUpdateStorySegment(idx, {
+                                    placeType: e.target.value as 'auto' | RealPlaceType,
+                                  })
+                                }
+                                className="studio-input min-h-[36px] px-2.5 text-xs font-semibold"
+                              >
+                                {PLACE_SELECT_OPTIONS.map((opt) => (
+                                  <option key={opt.value} value={opt.value}>
+                                    {opt.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={idx === 0}
+                                onClick={() => handleMoveStorySegment(idx, -1)}
+                                className="btn-studio-secondary min-h-[30px] px-2 text-[11px] disabled:opacity-40"
+                              >
+                                <ArrowUp className="h-3 w-3" aria-hidden="true" />
+                                <span>উপরে</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={idx === storySegments.length - 1}
+                                onClick={() => handleMoveStorySegment(idx, 1)}
+                                className="btn-studio-secondary min-h-[30px] px-2 text-[11px] disabled:opacity-40"
+                              >
+                                <ArrowDown className="h-3 w-3" aria-hidden="true" />
+                                <span>নিচে</span>
+                              </button>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              {storySegments.length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteStorySegment(idx)}
+                                  className="inline-flex min-h-[30px] items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 text-[11px] font-bold text-rose-700 hover:bg-rose-100"
+                                >
+                                  <Trash2 className="h-3 w-3" aria-hidden="true" />
+                                  <span>বাদ দিন</span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => handleSelectStoryBeat(idx, true)}
+                          className="block w-full text-left text-sm leading-relaxed text-slate-800"
+                        >
+                          {seg.text}
+                        </button>
+                      )}
+                    </div>
                   );
                 })}
               </div>
@@ -2189,6 +2644,38 @@ export function VideoMakerSection({
                   {isPro4K ? '💎 4K Watermark-ছাড়া ডাউনলোড' : '4K তে ডাউনলোড করো - Pro নাও'}
                 </span>
               </button>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5">
+              <button
+                type="button"
+                disabled={isSavingVideo || isGeneratingStory}
+                onClick={() => void handleSaveCurrentVideo()}
+                className={`inline-flex min-h-[40px] items-center gap-2 rounded-xl px-4 text-xs font-bold transition-colors ${
+                  savedVideoInfo
+                    ? 'border border-emerald-300 bg-emerald-50 text-emerald-800'
+                    : 'bg-slate-900 text-white hover:bg-slate-800'
+                }`}
+              >
+                {isSavingVideo ? (
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                ) : savedVideoInfo ? (
+                  <Check className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+                ) : (
+                  <Bookmark className="h-4 w-4" aria-hidden="true" />
+                )}
+                <span>
+                  {savedVideoInfo ? 'সেভ হয়েছে (Saved)' : 'ভিডিও সেভ করুন (পরে ডাউনলোড / পোস্ট)'}
+                </span>
+              </button>
+              {onOpenSavedLibrary && (
+                <button
+                  type="button"
+                  onClick={onOpenSavedLibrary}
+                  className="text-xs font-bold text-emerald-700 underline underline-offset-4 hover:text-emerald-800"
+                >
+                  সেভ তালিকা দেখুন →
+                </button>
+              )}
             </div>
             <p className="text-[11px] text-slate-500">
               {isPro4K

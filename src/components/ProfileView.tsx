@@ -6,25 +6,31 @@ import {
   Clock,
   Copy,
   Crown,
+  Download,
   Eye,
   EyeOff,
+  Film,
   Gift,
   Link2,
   Pencil,
   Phone,
+  Play,
   PlaySquare,
+  Send,
   Settings,
   Share2,
+  Trash2,
   UserPlus,
   Wallet,
   X,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type {
   AppPageScreen,
   BazarVideoItem,
   CreatorProfileState,
 } from '../types/bazar';
+import type { SavedStudioVideoItem } from '../utils/savedVideosStore';
 import {
   submitWithdrawal,
   updateCreatorProfile,
@@ -35,24 +41,40 @@ interface ProfileViewProps {
   profile: CreatorProfileState;
   bazarItems: BazarVideoItem[];
   savedIds: string[];
+  boughtIds?: string[];
+  savedStudioVideos?: SavedStudioVideoItem[];
+  initialModal?: 'saved' | 'videos' | null;
+  modalTriggerNonce?: number;
   unreadNotifications: number;
   isPro4K: boolean;
   onUnlockPro: () => void;
   onOpenNotifications: () => void;
   onNavigate: (screen: AppPageScreen) => void;
   onUpdateProfile: (profile: CreatorProfileState) => void;
+  onOpenSavedInStudio?: (item: SavedStudioVideoItem) => void;
+  onDownloadSavedStudioVideo?: (item: SavedStudioVideoItem) => void;
+  onPostSavedStudioVideo?: (item: SavedStudioVideoItem) => void;
+  onDeleteSavedStudioVideo?: (id: string) => void;
 }
 
 export function ProfileView({
   profile,
   bazarItems,
   savedIds,
+  boughtIds = [],
+  savedStudioVideos = [],
+  initialModal = null,
+  modalTriggerNonce = 0,
   unreadNotifications,
   isPro4K,
   onUnlockPro,
   onOpenNotifications,
   onNavigate,
   onUpdateProfile,
+  onOpenSavedInStudio,
+  onDownloadSavedStudioVideo,
+  onPostSavedStudioVideo,
+  onDeleteSavedStudioVideo,
 }: ProfileViewProps) {
   const [hideBalance, setHideBalance] = useState(false);
   const [copiedRef, setCopiedRef] = useState(false);
@@ -72,7 +94,15 @@ export function ProfileView({
   const [wdBusy, setWdBusy] = useState(false);
   const [wdError, setWdError] = useState('');
 
-  const [listModal, setListModal] = useState<'videos' | 'saved' | 'referrals' | null>(null);
+  const [listModal, setListModal] = useState<'videos' | 'saved' | 'referrals' | null>(
+    initialModal
+  );
+
+  useEffect(() => {
+    if (initialModal) {
+      setListModal(initialModal);
+    }
+  }, [initialModal, modalTriggerNonce]);
 
   const showToast = (msg: string) => {
     setToastMsg(msg);
@@ -363,7 +393,7 @@ export function ProfileView({
           </span>
           <span className="text-sm font-extrabold text-slate-900">আমার সেভ</span>
           <span className="font-mono-num mt-0.5 text-xs text-slate-500">
-            {savedItems.length}টি আইটেম
+            {savedStudioVideos.length + savedItems.length}টি আইটেম
           </span>
         </button>
 
@@ -627,7 +657,7 @@ export function ProfileView({
               </button>
             </div>
 
-            <div className="max-h-72 space-y-2.5 overflow-y-auto">
+            <div className="max-h-[70vh] space-y-3 overflow-y-auto">
               {listModal === 'videos' &&
                 (myVideos.length === 0 ? (
                   <div className="py-6 text-center text-sm text-slate-500">
@@ -665,32 +695,152 @@ export function ProfileView({
                 ))}
 
               {listModal === 'saved' &&
-                (savedItems.length === 0 ? (
-                  <p className="py-6 text-center text-sm text-slate-500">
-                    ভিডিও বাজার থেকে সেভ করা আইটেম এখানে দেখাবে।
-                  </p>
+                (savedStudioVideos.length === 0 && savedItems.length === 0 ? (
+                  <div className="py-6 text-center text-sm text-slate-500">
+                    <p>যেকোনো ভিডিওর নিচে &quot;সেভ করুন&quot; বাটনে চাপ দিলে এখানে জমা হবে।</p>
+                    <p className="mt-1 text-xs text-slate-400">
+                      এখান থেকেই পরে ডাউনলোড বা পোস্ট করতে পারবেন।
+                    </p>
+                  </div>
                 ) : (
-                  savedItems.map((v) => (
-                    <div
-                      key={v.id}
-                      className="flex items-center justify-between rounded-xl border border-slate-200 p-3"
-                    >
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-bold text-slate-900">{v.title}</p>
-                        <p className="text-xs text-slate-500">{v.creatorName}</p>
+                  <div className="space-y-4">
+                    {savedStudioVideos.length > 0 && (
+                      <div className="space-y-2.5">
+                        <p className="text-xs font-extrabold text-emerald-800">
+                          তৈরি ও সেভ করা ভিডিও ({savedStudioVideos.length})
+                        </p>
+                        {savedStudioVideos.map((item) => (
+                          <div
+                            key={item.id}
+                            className="space-y-2.5 rounded-2xl border border-slate-200 bg-slate-50/70 p-3"
+                          >
+                            <div className="flex items-start gap-3">
+                              {item.thumbnailDataUrl ? (
+                                <img
+                                  src={item.thumbnailDataUrl}
+                                  alt={item.title}
+                                  className="h-14 w-20 shrink-0 rounded-lg border border-slate-200 object-cover"
+                                />
+                              ) : (
+                                <div className="flex h-14 w-20 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-900 text-emerald-400">
+                                  <Film className="h-5 w-5" />
+                                </div>
+                              )}
+                              <div className="min-w-0 flex-1">
+                                <p className="truncate text-sm font-extrabold text-slate-900">
+                                  {item.title}
+                                </p>
+                                <p className="font-mono-num mt-0.5 text-[11px] text-slate-500">
+                                  {item.category} · {item.aspectRatio} · {item.durationSec}s ·{' '}
+                                  <span
+                                    className={
+                                      item.hasVideoBlob
+                                        ? 'font-bold text-emerald-700'
+                                        : 'font-semibold text-amber-700'
+                                    }
+                                  >
+                                    {item.hasVideoBlob ? 'MP4 রেডি' : 'প্রজেক্ট সেভড'}
+                                  </span>
+                                </p>
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {onOpenSavedInStudio && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setListModal(null);
+                                    onOpenSavedInStudio(item);
+                                  }}
+                                  className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-bold text-slate-800 hover:border-emerald-400"
+                                >
+                                  <Play className="h-3.5 w-3.5 fill-current text-emerald-600" />
+                                  <span>চালান</span>
+                                </button>
+                              )}
+                              {onDownloadSavedStudioVideo && (
+                                <button
+                                  type="button"
+                                  onClick={() => onDownloadSavedStudioVideo(item)}
+                                  className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-[#0FA47A] px-2.5 text-xs font-bold text-white hover:bg-emerald-700"
+                                >
+                                  <Download className="h-3.5 w-3.5" />
+                                  <span>ডাউনলোড</span>
+                                </button>
+                              )}
+                              {onPostSavedStudioVideo && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setListModal(null);
+                                    onPostSavedStudioVideo(item);
+                                  }}
+                                  className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-slate-900 px-2.5 text-xs font-bold text-white hover:bg-slate-800"
+                                >
+                                  <Send className="h-3.5 w-3.5" />
+                                  <span>পোস্ট করুন</span>
+                                </button>
+                              )}
+                              {onDeleteSavedStudioVideo && (
+                                <button
+                                  type="button"
+                                  aria-label="সেভ থেকে মুছুন"
+                                  onClick={() => onDeleteSavedStudioVideo(item.id)}
+                                  className="ml-auto inline-flex min-h-[34px] items-center justify-center rounded-lg border border-rose-200 bg-white px-2 text-rose-600 hover:bg-rose-50"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        ))}
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setListModal(null);
-                          onNavigate('bazar');
-                        }}
-                        className="text-xs font-bold text-emerald-700"
-                      >
-                        দেখুন →
-                      </button>
-                    </div>
-                  ))
+                    )}
+
+                    {savedItems.length > 0 && (
+                      <div className="space-y-2.5">
+                        <p className="text-xs font-extrabold text-slate-700">
+                          ভিডিও বাজার থেকে সেভ ({savedItems.length})
+                        </p>
+                        {savedItems.map((v) => {
+                          const canDownload = v.accessType === 'free' || boughtIds.includes(v.id);
+                          return (
+                            <div
+                              key={v.id}
+                              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 p-3"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <p className="truncate text-sm font-bold text-slate-900">{v.title}</p>
+                                <p className="text-xs text-slate-500">{v.creatorName}</p>
+                              </div>
+                              <div className="flex items-center gap-1.5">
+                                {canDownload && (
+                                  <a
+                                    href={v.videoUrl}
+                                    download
+                                    className="inline-flex min-h-[32px] items-center gap-1 rounded-lg bg-[#0FA47A] px-2.5 text-xs font-bold text-white"
+                                  >
+                                    <Download className="h-3 w-3" /> ডাউনলোড
+                                  </a>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setListModal(null);
+                                    onNavigate('bazar');
+                                  }}
+                                  className="inline-flex min-h-[32px] items-center rounded-lg border border-slate-200 px-2.5 text-xs font-bold text-emerald-700"
+                                >
+                                  দেখুন →
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
                 ))}
 
               {listModal === 'referrals' && (

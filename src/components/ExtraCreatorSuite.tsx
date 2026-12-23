@@ -1,5 +1,7 @@
 import {
   BarChart3,
+  Bookmark,
+  Check,
   CheckCircle2,
   Crown,
   Download,
@@ -57,6 +59,11 @@ import {
   type VideoAspectRatio,
 } from '../utils/videoMakerEngine';
 
+import {
+  attachBlobToSavedVideo,
+  saveStudioVideoItem,
+} from '../utils/savedVideosStore';
+
 const STORAGE_FB_TOKEN = 'bangla_voice_maker_fb_access_token';
 const STORAGE_YT_TOKEN = 'entire_creator_youtube_token';
 const STORAGE_TT_TOKEN = 'entire_creator_tiktok_token';
@@ -82,6 +89,7 @@ interface ExtraCreatorSuiteProps {
     title?: string;
     category?: string;
   }) => void;
+  onOpenSavedLibrary?: () => void;
   sectionView?: 'all' | 'creative' | 'dashboard' | 'publish';
   compactTopSpacing?: boolean;
 }
@@ -97,6 +105,7 @@ export function ExtraCreatorSuite({
   analytics = null,
   onRefreshAnalytics,
   onTrackAnalytics,
+  onOpenSavedLibrary,
   sectionView = 'all',
   compactTopSpacing = false,
 }: ExtraCreatorSuiteProps) {
@@ -162,6 +171,8 @@ export function ExtraCreatorSuite({
     extension: string;
     durationSec?: number;
   } | null>(null);
+  const [isSavingVideo, setIsSavingVideo] = useState<boolean>(false);
+  const [savedVideoId, setSavedVideoId] = useState<string | null>(null);
 
   // 18. 3-Platform Checkboxes & Results
   const [postFb, setPostFb] = useState<boolean>(true);
@@ -769,6 +780,7 @@ export function ExtraCreatorSuite({
       }
 
       setActivePackage(pkg);
+      setSavedVideoId(null);
       setThumbHeadline(pkg.thumbnailHeadline || 'শেষ পর্যন্ত দেখুন 🔥');
       setGeneratingMode(null);
       onTrackAnalytics?.({
@@ -839,9 +851,43 @@ export function ExtraCreatorSuite({
         },
       });
       setCachedVideo(result);
+      if (savedVideoId) {
+        void attachBlobToSavedVideo(savedVideoId, result.blob, result.extension);
+      }
       return result;
     } finally {
       setIsRecording(false);
+    }
+  };
+
+  const handleSaveExtraVideo = async () => {
+    if (!activePackage) return;
+    setIsSavingVideo(true);
+    try {
+      const thumbShot =
+        thumbDataUrl || videoCanvasRef.current?.toDataURL('image/jpeg', 0.85);
+      const saved = await saveStudioVideoItem(
+        {
+          id: savedVideoId || undefined,
+          source: 'extra',
+          title: activePackage.title,
+          description: activePackage.caption,
+          hashtags: activePackage.hashtags,
+          category: activePackage.mode || 'viral',
+          aspectRatio,
+          durationSec: Math.max(30, cachedVideo?.durationSec || 40),
+          thumbnailDataUrl: thumbShot,
+          specialPackage: activePackage,
+          fileExtension: cachedVideo?.extension || 'mp4',
+        },
+        cachedVideo?.blob
+      );
+      setSavedVideoId(saved.id);
+      setStudioNotice('ভিডিওটি "আমার সেভ" তালিকায় সংরক্ষিত হয়েছে — পরে ডাউনলোড বা পোস্ট করতে পারবেন।');
+    } catch {
+      setStudioNotice('সেভ করতে সমস্যা হয়েছে।');
+    } finally {
+      setIsSavingVideo(false);
     }
   };
 
@@ -1717,6 +1763,39 @@ export function ExtraCreatorSuite({
                 }
               />
             </div>
+
+            {activePackage && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2">
+                <button
+                  type="button"
+                  disabled={isSavingVideo}
+                  onClick={() => void handleSaveExtraVideo()}
+                  className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg px-3.5 text-xs font-bold transition-colors ${
+                    savedVideoId
+                      ? 'border border-emerald-300 bg-emerald-50 text-emerald-800'
+                      : 'bg-slate-900 text-white hover:bg-slate-800'
+                  }`}
+                >
+                  {isSavingVideo ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  ) : savedVideoId ? (
+                    <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                  ) : (
+                    <Bookmark className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                  <span>{savedVideoId ? 'সেভ হয়েছে (Saved)' : 'সেভ করুন'}</span>
+                </button>
+                {onOpenSavedLibrary && (
+                  <button
+                    type="button"
+                    onClick={onOpenSavedLibrary}
+                    className="text-xs font-bold text-emerald-700 underline underline-offset-4 hover:text-emerald-800"
+                  >
+                    সেভ তালিকা দেখুন (ডাউনলোড / পোস্ট) →
+                  </button>
+                )}
+              </div>
+            )}
 
             {activePackage && (
               <div className="max-h-44 space-y-1.5 overflow-y-auto pr-1 text-xs">

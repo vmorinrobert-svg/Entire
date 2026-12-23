@@ -494,9 +494,14 @@ export function renderSpecialVideoFrame({
 
   const lineH = fontSize * 1.42;
   const boxH = visibleLines.length * lineH + 64;
-  const boxY = height - boxH - (isVertical ? 82 : 42);
+  const swapT =
+    localProgress > 0 && localProgress < 0.1
+      ? 1 - Math.pow(1 - localProgress / 0.1, 3)
+      : 1;
+  const boxY = height - boxH - (isVertical ? 82 : 42) + (1 - swapT) * 14;
 
   ctx.save();
+  ctx.globalAlpha = 0.28 + 0.72 * swapT;
   ctx.fillStyle = 'rgba(10, 13, 19, 0.90)';
   ctx.strokeStyle = 'rgba(16, 185, 129, 0.55)';
   ctx.lineWidth = 2;
@@ -515,9 +520,31 @@ export function renderSpecialVideoFrame({
   );
 
   ctx.font = `700 ${fontSize}px "Hind Siliguri", sans-serif`;
+  const totalWordCount = Math.max(1, words.length);
+  const activeWordIdx = Math.floor(localProgress * totalWordCount);
+  let runningWord = pageIdx * linesPerPage > 0
+    ? allLines
+        .slice(0, pageIdx * linesPerPage)
+        .reduce((acc, ln) => acc + ln.split(/\s+/).filter(Boolean).length, 0)
+    : 0;
+
   visibleLines.forEach((line, lIdx) => {
-    ctx.fillStyle = '#F8FAFC';
-    ctx.fillText(line, padX + 22, boxY + 66 + lIdx * lineH);
+    const lineWords = line.split(/\s+/).filter(Boolean);
+    let cursorX = padX + 22;
+    const baselineY = boxY + 66 + lIdx * lineH;
+    lineWords.forEach((w) => {
+      if (runningWord === activeWordIdx && isTalking) {
+        ctx.fillStyle = '#FDE047';
+      } else if (runningWord < activeWordIdx) {
+        ctx.fillStyle = '#A7F3D0';
+      } else {
+        ctx.fillStyle = '#F8FAFC';
+      }
+      const chunk = `${w} `;
+      ctx.fillText(chunk, cursorX, baselineY);
+      cursorX += ctx.measureText(chunk).width;
+      runningWord += 1;
+    });
   });
   ctx.restore();
 

@@ -41,6 +41,7 @@ interface VideoBazarViewProps {
   onToggleLocalLike: (id: string, nextLiked: boolean) => void;
   onToggleLocalSave: (id: string, nextSaved: boolean) => void;
   onMarkBought: (id: string) => void;
+  onOpenSavedLibrary?: () => void;
 }
 
 const BAZAR_CATEGORIES = ['সব', 'স্ক্রিপ্ট', 'লাইভ ক্লাস', 'প্রতিযোগিতা', 'টেমপ্লেট'];
@@ -61,6 +62,7 @@ export function VideoBazarView({
   onToggleLocalLike,
   onToggleLocalSave,
   onMarkBought,
+  onOpenSavedLibrary,
 }: VideoBazarViewProps) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -533,9 +535,37 @@ export function VideoBazarView({
               </div>
             </div>
 
+            {/* Bottom Save Action Bar directly under Video */}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800 bg-slate-950 px-4 py-2.5 text-white">
+              <button
+                type="button"
+                onClick={() => void handleSave(activeItem)}
+                className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold transition-colors ${
+                  savedIds.includes(activeItem.id)
+                    ? 'border border-emerald-400/60 bg-emerald-500/20 text-emerald-200'
+                    : 'bg-[#0FA47A] text-white hover:bg-emerald-600'
+                }`}
+              >
+                <Bookmark
+                  className={`h-4 w-4 ${savedIds.includes(activeItem.id) ? 'fill-current' : ''}`}
+                />
+                <span>{savedIds.includes(activeItem.id) ? 'সেভ হয়েছে (Saved)' : 'সেভ করুন'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenSavedLibrary ? onOpenSavedLibrary() : onNavigate('profile')
+                }
+                className="inline-flex min-h-[36px] items-center gap-1 text-xs font-bold text-amber-300 underline underline-offset-4 hover:text-amber-200"
+              >
+                <span>সেভ তালিকা দেখুন (ডাউনলোড / পোস্ট)</span>
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
             {/* Reel Navigation Strip if multiple videos */}
             {filteredItems.length > 1 && (
-              <div className="flex items-center justify-between bg-slate-900 px-4 py-2 text-xs text-white">
+              <div className="flex items-center justify-between border-t border-slate-800 bg-slate-900 px-4 py-2 text-xs text-white">
                 <button
                   type="button"
                   onClick={() =>

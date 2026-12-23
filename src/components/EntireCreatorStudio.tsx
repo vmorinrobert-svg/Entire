@@ -40,7 +40,10 @@ import { Header, type StudioWorkspaceTab } from './Header';
 import { HomeAppView, type HomeToolId } from './HomeAppView';
 import { MobileBottomNav } from './MobileBottomNav';
 import { ProfileView } from './ProfileView';
-import { PublishVideoView } from './PublishVideoView';
+import {
+  PublishVideoView,
+  type PublishPreloadedVideoPayload,
+} from './PublishVideoView';
 import { ScriptLibraryAndAiModal } from './ScriptLibraryAndAiModal';
 import { SentenceBreakdown } from './SentenceBreakdown';
 import { SingleHtmlModal } from './SingleHtmlModal';
@@ -91,6 +94,14 @@ import {
   hasValidCloudApiKey,
   voiceController,
 } from '../utils/ttsEngine';
+import {
+  deleteSavedStudioVideo,
+  ENTIRE_SAVED_VIDEOS_UPDATED_EVENT,
+  getSavedVideoBlob,
+  loadSavedStudioVideos,
+  triggerBlobDownload,
+  type SavedStudioVideoItem,
+} from '../utils/savedVideosStore';
 
 const STORAGE_KEY_API = 'bangla_voice_maker_cloud_api_key';
 const STORAGE_PRO_4K = 'entire_creator_pro_4k_unlocked';
@@ -249,8 +260,23 @@ export function EntireCreatorStudio({
   const [savedIds, setSavedIds] = useState<string[]>(() => readLocalIdList('ec_bazar_saved_v2'));
   const [boughtIds, setBoughtIds] = useState<string[]>(() => readLocalIdList('ec_bazar_bought_v2'));
   const [votedIds, setVotedIds] = useState<string[]>(() => readLocalIdList('ec_comp_voted_v2'));
+  const [savedStudioVideos, setSavedStudioVideos] = useState<SavedStudioVideoItem[]>(() =>
+    loadSavedStudioVideos()
+  );
+  const [profileModalRequest, setProfileModalRequest] = useState<{
+    modal: 'saved' | 'videos' | null;
+    nonce: number;
+  }>({ modal: null, nonce: 0 });
+  const [preloadedPublishVideo, setPreloadedPublishVideo] =
+    useState<PublishPreloadedVideoPayload | null>(null);
 
   const apiInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const syncSaved = () => setSavedStudioVideos(loadSavedStudioVideos());
+    window.addEventListener(ENTIRE_SAVED_VIDEOS_UPDATED_EVENT, syncSaved);
+    return () => window.removeEventListener(ENTIRE_SAVED_VIDEOS_UPDATED_EVENT, syncSaved);
+  }, []);
 
   const refreshAnalytics = useCallback(async () => {
     try {
@@ -311,6 +337,9 @@ export function EntireCreatorStudio({
   }, [refreshAnalytics]);
 
   const handleNavigateScreen = useCallback((screen: AppPageScreen, category?: string) => {
+    if (screen !== 'profile') {
+      setProfileModalRequest({ modal: null, nonce: 0 });
+    }
     setActiveScreen(screen);
     if (category) {
       setBazarCategory(category);
@@ -318,6 +347,86 @@ export function EntireCreatorStudio({
     if (typeof window !== 'undefined') {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
+  }, []);
+
+  const handleOpenSavedLibrary = useCallback(() => {
+    setProfileModalRequest({ modal: 'saved', nonce: Date.now() });
+    setActiveScreen('profile');
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, []);
+
+  const handleOpenSavedInStudio = useCallback(
+    (item: SavedStudioVideoItem) => {
+      if (item.storySegments && item.storySegments.length > 0) {
+        setInjectedStory({
+          id: Date.now(),
+          title: item.title,
+          description: item.description,
+          hashtags: item.hashtags,
+          segments: item.storySegments,
+          visualSeed: item.visualSeed,
+          castRoster: item.castRoster,
+          durationSec: item.durationSec,
+        });
+        handleNavigateScreen('tool_story_to_video');
+        return;
+      }
+      if (item.source === 'special') {
+        setActiveTab('specialty');
+        handleNavigateScreen('studio');
+        return;
+      }
+      setActiveTab('creative');
+      handleNavigateScreen('studio');
+    },
+    [handleNavigateScreen]
+  );
+
+  const handleDownloadSavedStudioVideo = useCallback(
+    async (item: SavedStudioVideoItem) => {
+      const blob = await getSavedVideoBlob(item.id);
+      if (blob) {
+        const safeName = (item.title || 'entire-creator-video')
+          .replace(/[^\p{L}\p{N}_-]+/gu, '-')
+          .slice(0, 48);
+        triggerBlobDownload(blob, `${safeName || 'entire-creator'}.${item.fileExtension || 'mp4'}`);
+        trackAnalytics({
+          event: 'video_downloaded',
+          title: item.title,
+          category: item.category,
+        });
+        return;
+      }
+      handleOpenSavedInStudio(item);
+      setFeedback({
+        type: 'info',
+        text: 'ভিডিওটি প্রজেক্ট আকারে খোলা হয়েছে — প্রিভিউর নিচে HD বা 4K ডাউনলোড বাটনে চাপ দিন।',
+      });
+    },
+    [handleOpenSavedInStudio, trackAnalytics]
+  );
+
+  const handlePostSavedStudioVideo = useCallback(
+    async (item: SavedStudioVideoItem) => {
+      const blob = await getSavedVideoBlob(item.id);
+      setPreloadedPublishVideo({
+        id: item.id,
+        title: item.title,
+        description: item.description,
+        category: item.category,
+        thumbnailDataUrl: item.thumbnailDataUrl,
+        blob: blob || undefined,
+      });
+      handleNavigateScreen('publish');
+    },
+    [handleNavigateScreen]
+  );
+
+  const handleDeleteSavedStudioVideo = useCallback(async (id: string) => {
+    await deleteSavedStudioVideo(id);
+    setSavedStudioVideos(loadSavedStudioVideos());
   }, []);
 
   const handleTriggerHomeTool = useCallback(
@@ -1036,12 +1145,14 @@ export function EntireCreatorStudio({
               return next;
             });
           }}
+          onOpenSavedLibrary={handleOpenSavedLibrary}
         />
       )}
 
       {activeScreen === 'publish' && (
         <PublishVideoView
           profile={profile}
+          preloadedVideo={preloadedPublishVideo}
           onBack={() => handleNavigateScreen('home')}
           onNavigate={(s) => handleNavigateScreen(s)}
           onPublished={(item, updatedProfile) => {
@@ -1081,12 +1192,20 @@ export function EntireCreatorStudio({
           profile={profile}
           bazarItems={bazarItems}
           savedIds={savedIds}
+          boughtIds={boughtIds}
+          savedStudioVideos={savedStudioVideos}
+          initialModal={profileModalRequest.modal}
+          modalTriggerNonce={profileModalRequest.nonce}
           unreadNotifications={unreadNotifications}
           isPro4K={isPro4K}
           onUnlockPro={handleUnlockPro4K}
           onOpenNotifications={handleOpenNotifications}
           onNavigate={(s) => handleNavigateScreen(s)}
           onUpdateProfile={setProfile}
+          onOpenSavedInStudio={handleOpenSavedInStudio}
+          onDownloadSavedStudioVideo={(item) => void handleDownloadSavedStudioVideo(item)}
+          onPostSavedStudioVideo={(item) => void handlePostSavedStudioVideo(item)}
+          onDeleteSavedStudioVideo={(id) => void handleDeleteSavedStudioVideo(id)}
         />
       )}
 
@@ -1195,6 +1314,7 @@ export function EntireCreatorStudio({
             googleApiKey={apiKey}
             voiceProfile={voiceProfile}
             onChangeVoiceProfile={setVoiceProfile}
+            onOpenSavedLibrary={handleOpenSavedLibrary}
             compactTopSpacing
           />
         </main>
@@ -1244,6 +1364,7 @@ export function EntireCreatorStudio({
         <MyProjectsPage
           profile={profile}
           bazarItems={bazarItems}
+          savedStudioVideos={savedStudioVideos}
           analytics={analytics}
           onOpenBazar={() => handleNavigateScreen('bazar', 'সব')}
           onOpenPublish={() => handleNavigateScreen('publish')}
@@ -1251,6 +1372,10 @@ export function EntireCreatorStudio({
             setActiveTab('orders');
             handleNavigateScreen('studio');
           }}
+          onOpenSavedInStudio={handleOpenSavedInStudio}
+          onDownloadSavedStudioVideo={(item) => void handleDownloadSavedStudioVideo(item)}
+          onPostSavedStudioVideo={(item) => void handlePostSavedStudioVideo(item)}
+          onDeleteSavedStudioVideo={(id) => void handleDeleteSavedStudioVideo(id)}
           onBack={() => handleNavigateScreen('home')}
         />
       )}
@@ -1259,6 +1384,7 @@ export function EntireCreatorStudio({
         <DownloadsPage
           bazarItems={bazarItems}
           boughtIds={boughtIds}
+          savedStudioVideos={savedStudioVideos}
           isPro4K={isPro4K}
           isDownloadingMp3={isDownloadingMp3}
           onDownloadMp3={handleDownloadMp3}
@@ -1266,6 +1392,8 @@ export function EntireCreatorStudio({
             setActiveTab('specialty');
             handleNavigateScreen('studio');
           }}
+          onDownloadSavedStudioVideo={(item) => void handleDownloadSavedStudioVideo(item)}
+          onPostSavedStudioVideo={(item) => void handlePostSavedStudioVideo(item)}
           onBack={() => handleNavigateScreen('home')}
         />
       )}
@@ -1466,6 +1594,7 @@ export function EntireCreatorStudio({
             googleApiKey={apiKey}
             voiceProfile={voiceProfile}
             onChangeVoiceProfile={setVoiceProfile}
+            onOpenSavedLibrary={handleOpenSavedLibrary}
             compactTopSpacing={activeTab === 'video'}
           />
         </div>
@@ -1481,6 +1610,7 @@ export function EntireCreatorStudio({
             isPro4K={isPro4K}
             onUnlockPro4K={handleUnlockPro4K}
             onTrackAnalytics={trackAnalytics}
+            onOpenSavedLibrary={handleOpenSavedLibrary}
             compactTopSpacing={activeTab === 'specialty'}
           />
         </div>
@@ -1524,6 +1654,7 @@ export function EntireCreatorStudio({
             analytics={analytics}
             onRefreshAnalytics={() => void refreshAnalytics()}
             onTrackAnalytics={trackAnalytics}
+            onOpenSavedLibrary={handleOpenSavedLibrary}
             sectionView={extraSectionView}
             compactTopSpacing={activeTab !== 'all'}
           />

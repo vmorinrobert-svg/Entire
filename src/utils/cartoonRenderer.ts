@@ -717,24 +717,33 @@ export function drawCartoonCharacter(
 
   const isWalking = action === 'walk' || action === 'run';
   const cycleSpeed = action === 'run' ? 11.5 : 6.4;
-  const breath = Math.sin(time * 3.1) * 2.5;
+  const breath = Math.sin(time * 3.1) * 2.5 + (isTalking ? voiceLevel * 1.4 : 0);
   const walkCycle = isWalking ? Math.sin(time * cycleSpeed) : 0;
   const walkBob = isWalking ? Math.abs(Math.sin(time * cycleSpeed)) * (action === 'run' ? -10 : -6) : 0;
+  const idleSwayX = isWalking ? 0 : Math.sin(time * 2.1) * (isTalking ? 3.2 : 1.6);
+  const idleBobY = isWalking ? 0 : Math.abs(Math.sin(time * 2.1)) * (isTalking ? -2.4 : -1.1);
   const cheerBounce = action === 'cheer' ? Math.abs(Math.sin(time * 5.2)) * -10 : 0;
   const standUpShift = action === 'stand_up' ? Math.max(0, 18 - ((time * 18) % 24)) : 0;
   const crouchShift = action === 'pickup' ? 20 + Math.sin(time * 4) * 5 : 0;
   const cryTremble = action === 'cry' ? Math.sin(time * 12) * 1.5 : 0;
-  const isBlinking = time % 3.4 > 3.24;
 
-  // Mutual Eye Gaze Offset toward lookAtX
-  let gazeX = 0;
+  // Natural per-character asynchronous eye blink curve (smooth open/close instead of instant snap)
+  const blinkPhase = (time + Math.abs(x * 0.017)) % 3.2;
+  const blinkAmt =
+    blinkPhase > 3.04
+      ? Math.sin(((blinkPhase - 3.04) / 0.16) * Math.PI)
+      : 0;
+
+  // Mutual Eye Gaze Offset toward lookAtX + subtle living eye micro-saccades
+  let gazeX = Math.sin(time * 1.7 + x * 0.02) * 0.65;
+  let gazeY = emotion === 'sad' || action === 'cry' ? 1.4 : emotion === 'happy' ? -0.4 : Math.sin(time * 1.3) * 0.35;
   if (typeof lookAtX === 'number') {
     const dir = (lookAtX - x) * facing;
-    gazeX = Math.max(-2.6, Math.min(2.6, dir * 0.02));
+    gazeX = Math.max(-2.8, Math.min(2.8, dir * 0.022)) + Math.sin(time * 2.3) * 0.45;
   }
 
   ctx.save();
-  ctx.translate(x + cryTremble, y + walkBob + cheerBounce + standUpShift + crouchShift);
+  ctx.translate(x + cryTremble + idleSwayX, y + walkBob + idleBobY + cheerBounce + standUpShift + crouchShift);
   ctx.scale(scale * facing * ageHeightFactor, scale * ageHeightFactor);
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
@@ -756,11 +765,12 @@ export function drawCartoonCharacter(
   ctx.ellipse(0, 132 - walkBob * 0.5, 46, 11, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // --- 2-JOINT ARTICULATED LEGS (Thigh + Shin + Knee Bend) ---
+  // --- 2-JOINT ARTICULATED LEGS (Thigh + Shin + Knee Bend + Natural Weight Shift) ---
   if (action !== 'sit') {
     const legSwing = action === 'run' ? 0.68 : action === 'lift_sack' ? 0.16 : 0.48;
-    const leftHipAngle = isWalking ? walkCycle * legSwing : action === 'pickup' ? -0.55 : 0.05;
-    const rightHipAngle = isWalking ? -walkCycle * legSwing : action === 'pickup' ? -0.32 : -0.05;
+    const weightShift = Math.sin(time * 2.1) * 0.04;
+    const leftHipAngle = isWalking ? walkCycle * legSwing : action === 'pickup' ? -0.55 : 0.05 + weightShift;
+    const rightHipAngle = isWalking ? -walkCycle * legSwing : action === 'pickup' ? -0.32 : -0.05 - weightShift;
 
     const drawArticulatedLeg = (hipX: number, hipAngle: number, phaseSign: number) => {
       const kneeBend =
@@ -827,9 +837,11 @@ export function drawCartoonCharacter(
     ctx.restore();
   }
 
-  // Spine lean for heavy sack / pickup / elder stoop / look_back
+  // Spine lean for heavy sack / pickup / elder stoop / look_back + expressive talking tilt
+  const talkLean = isTalking ? Math.sin(time * 4.2) * (0.03 + voiceLevel * 0.04) : Math.sin(time * 1.9) * 0.015;
   const torsoLean =
-    action === 'lift_sack'
+    talkLean +
+    (action === 'lift_sack'
       ? 0.16
       : action === 'pickup'
         ? 0.34
@@ -837,7 +849,9 @@ export function drawCartoonCharacter(
           ? 0.08
           : action === 'look_back'
             ? -0.06
-            : 0;
+            : action === 'argue'
+              ? 0.09
+              : 0);
 
   ctx.save();
   ctx.rotate(torsoLean);
@@ -1059,18 +1073,24 @@ export function drawCartoonCharacter(
   }
   ctx.restore();
 
-  // --- HEAD & PIXAR-STYLE 3D FACE ---
+  // --- HEAD & PIXAR-STYLE 3D FACE (Expressive Nodding, Turning & Talking Motion) ---
+  const headNod = isTalking
+    ? Math.sin(time * 5.8) * (0.045 + voiceLevel * 0.065)
+    : emotion === 'happy'
+      ? Math.sin(time * 2.8) * 0.035
+      : emotion === 'angry'
+        ? Math.sin(time * 6.5) * 0.03
+        : Math.sin(time * 1.8) * 0.025;
   const headTilt =
-    action === 'look_back'
+    headNod +
+    (action === 'look_back'
       ? -0.22
       : emotion === 'sad' || action === 'cry'
-        ? 0.1
-        : isTalking
-          ? Math.sin(time * 4.5) * 0.045
-          : Math.sin(time * 1.8) * 0.02;
+        ? 0.11 + Math.sin(time * 3.4) * 0.02
+        : 0);
 
   ctx.save();
-  ctx.translate(0, -54 + breath * 0.7);
+  ctx.translate(gazeX * 0.45, -54 + breath * 0.7);
   ctx.rotate(headTilt);
 
   // Neck with soft jaw shadow
@@ -1283,78 +1303,86 @@ export function drawCartoonCharacter(
     ctx.fill();
   }
 
-  // Eyebrows
+  // Expressive Animated Eyebrows (Lift & pulse with voice energy!)
+  const browPulse = isTalking ? -voiceLevel * 3.2 : Math.sin(time * 2.2) * 0.8;
   ctx.strokeStyle = INK;
-  ctx.lineWidth = 3;
+  ctx.lineWidth = 3.2;
   ctx.beginPath();
   if (emotion === 'angry' || action === 'argue') {
-    ctx.moveTo(-20, -13);
-    ctx.lineTo(-7, -7);
-    ctx.moveTo(20, -13);
-    ctx.lineTo(7, -7);
+    ctx.moveTo(-21, -14 + browPulse * 0.4);
+    ctx.lineTo(-7, -7 + browPulse * 0.2);
+    ctx.moveTo(21, -14 + browPulse * 0.4);
+    ctx.lineTo(7, -7 + browPulse * 0.2);
   } else if (emotion === 'sad' || action === 'cry') {
-    ctx.moveTo(-20, -7);
-    ctx.lineTo(-8, -13);
-    ctx.moveTo(20, -7);
-    ctx.lineTo(8, -13);
+    ctx.moveTo(-21, -7 + browPulse * 0.3);
+    ctx.lineTo(-8, -14 + browPulse * 0.5);
+    ctx.moveTo(21, -7 + browPulse * 0.3);
+    ctx.lineTo(8, -14 + browPulse * 0.5);
   } else {
-    ctx.moveTo(-19, -12);
-    ctx.quadraticCurveTo(-13, -16, -7, -12);
-    ctx.moveTo(7, -12);
-    ctx.quadraticCurveTo(13, -16, 19, -12);
+    ctx.moveTo(-20, -12 + browPulse);
+    ctx.quadraticCurveTo(-13, -17 + browPulse * 1.2, -7, -12 + browPulse);
+    ctx.moveTo(7, -12 + browPulse);
+    ctx.quadraticCurveTo(13, -17 + browPulse * 1.2, 20, -12 + browPulse);
   }
   ctx.stroke();
 
-  // Pixar Glowing Eyes with Red Sad Rim & Gaze Tracking (`gazeX`)
-  if (isBlinking) {
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(-18, -1);
-    ctx.lineTo(-8, -1);
-    ctx.moveTo(8, -1);
-    ctx.lineTo(18, -1);
-    ctx.stroke();
-  } else if (emotion === 'happy' && !isTalking && !is3D) {
-    ctx.strokeStyle = INK;
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.arc(-13, 1, 5, Math.PI, 0);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.arc(13, 1, 5, Math.PI, 0);
-    ctx.stroke();
-  } else {
-    for (const ex of [-13, 13]) {
-      // Subtle red wet lower rim when crying
-      if (emotion === 'sad' || action === 'cry') {
-        ctx.fillStyle = 'rgba(239, 68, 68, 0.35)';
-        ctx.beginPath();
-        ctx.ellipse(ex, 4, 7.5, 4, 0, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      // Sclera (White of eye)
-      ctx.fillStyle = '#FFFFFF';
+  // Pixar Glowing Eyes with Smooth Blink Eyelids, Emotion Squint & Live Gaze (`gazeX`, `gazeY`)
+  const eyeScaleY = Math.max(0.08, 1 - blinkAmt * 0.92);
+  for (const ex of [-13, 13]) {
+    ctx.save();
+    ctx.translate(ex, -1);
+
+    // Subtle red wet lower rim when crying
+    if (emotion === 'sad' || action === 'cry') {
+      ctx.fillStyle = 'rgba(239, 68, 68, 0.35)';
       ctx.beginPath();
-      ctx.ellipse(ex, -1, 7, 6.5, 0, 0, Math.PI * 2);
-      ctx.fill();
-      // Iris tracking listener
-      ctx.fillStyle = eyeColor;
-      ctx.beginPath();
-      ctx.arc(ex + gazeX, -1, 4.3, 0, Math.PI * 2);
-      ctx.fill();
-      // Pupil
-      ctx.fillStyle = '#090D16';
-      ctx.beginPath();
-      ctx.arc(ex + gazeX, -1, 2.2, 0, Math.PI * 2);
-      ctx.fill();
-      // Dual glossy specular catchlights
-      ctx.fillStyle = '#FFFFFF';
-      ctx.beginPath();
-      ctx.arc(ex + gazeX - 1.5, -2.6, 1.5, 0, Math.PI * 2);
-      ctx.arc(ex + gazeX + 1.4, 0.4, 0.8, 0, Math.PI * 2);
+      ctx.ellipse(0, 5, 7.5, 4, 0, 0, Math.PI * 2);
       ctx.fill();
     }
+
+    ctx.scale(1, eyeScaleY);
+    // Sclera (White of eye)
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 7.4, emotion === 'angry' ? 5.6 : 6.8, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.35)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    // Iris tracking listener
+    ctx.fillStyle = eyeColor;
+    ctx.beginPath();
+    ctx.arc(gazeX, gazeY, 4.4, 0, Math.PI * 2);
+    ctx.fill();
+    // Pupil
+    ctx.fillStyle = '#090D16';
+    ctx.beginPath();
+    ctx.arc(gazeX, gazeY, 2.3, 0, Math.PI * 2);
+    ctx.fill();
+    // Dual glossy specular catchlights
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.arc(gazeX - 1.5, gazeY - 1.6, 1.55, 0, Math.PI * 2);
+    ctx.arc(gazeX + 1.4, gazeY + 1.2, 0.85, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Upper eyelid fold for angry/sad expression or blinking
+    if (blinkAmt > 0.15 || emotion === 'angry' || emotion === 'sad') {
+      ctx.fillStyle = skinColor;
+      ctx.beginPath();
+      ctx.ellipse(
+        0,
+        -6.5 + blinkAmt * 5,
+        8,
+        emotion === 'angry' ? 4 : 3 + blinkAmt * 3,
+        0,
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
+    }
+    ctx.restore();
   }
 
   if (glasses) {
@@ -1379,25 +1407,48 @@ export function drawCartoonCharacter(
     ctx.fill();
   }
 
-  // Expressive Mouth & Animated Lip-Sync
-  const talkOpen = isTalking ? 3 + Math.abs(Math.sin(time * 14)) * (5 + voiceLevel * 4.5) : 0;
+  // Multi-Viseme Jaw-Synced Expressive Mouth (Ah / Oh / Ee / Smile / Quiver)
+  const syllableWave = Math.abs(Math.sin(time * 13.5)) * 0.6 + Math.abs(Math.cos(time * 8.2)) * 0.4;
+  const mouthEnergy = isTalking ? Math.min(1, 0.25 + voiceLevel * 0.55 + syllableWave * 0.45) : 0;
+  const jawDropY = isTalking ? mouthEnergy * 2.4 : 0;
+  const visemePhase = Math.floor(time * 9) % 3;
+
   ctx.strokeStyle = INK;
-  ctx.lineWidth = 2.8;
-  if (isTalking) {
-    ctx.fillStyle = '#7F1D1D';
+  ctx.lineWidth = 2.6;
+  if (isTalking && mouthEnergy > 0.18) {
+    const rx = visemePhase === 1 ? 6.5 : visemePhase === 2 ? 11.5 : 9.2;
+    const ry = Math.max(3, (visemePhase === 1 ? 8.5 : 6.8) * mouthEnergy);
+    ctx.fillStyle = '#6B0F1A';
     ctx.beginPath();
-    ctx.ellipse(0, 15, 9, Math.max(3, talkOpen), 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 14.5 + jawDropY * 0.4, rx, ry, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
+
+    // Rounded pink tongue inside open vowels
+    if (ry > 4.2) {
+      ctx.fillStyle = '#FB7185';
+      ctx.beginPath();
+      ctx.ellipse(0, 14.5 + jawDropY * 0.4 + ry * 0.48, rx * 0.55, ry * 0.36, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    // Upper teeth strip
     ctx.fillStyle = '#FFFFFF';
-    ctx.fillRect(-5, 11.5, 10, 2.5);
+    ctx.fillRect(-rx * 0.58, 14.5 + jawDropY * 0.4 - ry * 0.85, rx * 1.16, Math.min(3, ry * 0.42));
   } else if (emotion === 'sad' || emotion === 'angry' || action === 'cry' || action === 'argue') {
+    const quiver = action === 'cry' ? Math.sin(time * 16) * 1.2 : 0;
     ctx.beginPath();
-    ctx.arc(0, 21, 9, Math.PI * 1.15, Math.PI * 1.85);
+    ctx.arc(0, 21 + quiver, 9, Math.PI * 1.15, Math.PI * 1.85);
+    ctx.stroke();
+  } else if (emotion === 'happy' || emotion === 'romantic') {
+    ctx.fillStyle = '#FFFFFF';
+    ctx.beginPath();
+    ctx.arc(0, 12, 10, 0.1 * Math.PI, 0.9 * Math.PI);
+    ctx.closePath();
+    ctx.fill();
     ctx.stroke();
   } else {
     ctx.beginPath();
-    ctx.arc(0, 12, 10, 0.15 * Math.PI, 0.85 * Math.PI);
+    ctx.arc(0, 13.5, 9, 0.12 * Math.PI, 0.88 * Math.PI);
     ctx.stroke();
   }
 
@@ -1562,19 +1613,19 @@ function drawCinematicAtmosphere(
   const vignette = ctx.createRadialGradient(
     width * 0.5,
     height * 0.45,
-    Math.min(width, height) * 0.26,
+    Math.min(width, height) * 0.34,
     width * 0.5,
     height * 0.5,
-    Math.max(width, height) * 0.78
+    Math.max(width, height) * 0.85
   );
   vignette.addColorStop(0, 'rgba(0, 0, 0, 0)');
   vignette.addColorStop(
     1,
     emotion === 'sad'
-      ? 'rgba(8, 18, 34, 0.52)'
+      ? 'rgba(8, 18, 34, 0.22)'
       : emotion === 'angry'
-        ? 'rgba(30, 8, 12, 0.48)'
-        : 'rgba(7, 10, 15, 0.42)'
+        ? 'rgba(30, 8, 12, 0.2)'
+        : 'rgba(7, 10, 15, 0.14)'
   );
   ctx.fillStyle = vignette;
   ctx.fillRect(0, 0, width, height);
@@ -1695,12 +1746,24 @@ export function drawCartoonScene(
       const appearance =
         roster.find((r) => r.archetype === cue.archetype || r.id === cue.characterId) ||
         roster[idx % roster.length];
-      const posNormX = cue.fromX + (cue.toX - cue.fromX) * smoothT;
+
+      // Guarantee active walking path & entrance motion if cue has walk/run or arrival
+      const startX =
+        (cue.action === 'walk' || cue.action === 'run') && Math.abs(cue.toX - cue.fromX) < 0.08
+          ? Math.max(0.1, Math.min(0.9, cue.toX - cue.facing * 0.24))
+          : cue.fromX;
+      const posNormX = startX + (cue.toX - startX) * smoothT;
       if (idx === 0) heroXNorm = posNormX;
       const posX = width * posNormX;
       const depthShift = isBackRow ? -height * (stageCast.length >= 6 ? 0.042 : 0.025) : 0;
       const depthScale = isBackRow ? 0.9 : 1;
       const charTalk = isTalking && (cue.isSpeaking ?? idx === 0);
+
+      // Walk during entrance if moving noticeably across the stage, then switch cleanly to target acting pose
+      const isTraversing = Math.abs(cue.toX - startX) > 0.07 && localProgress < 0.36;
+      const dynamicAction = isTraversing && cue.action !== 'run' && cue.action !== 'sit'
+        ? 'walk'
+        : cue.action;
 
       drawCartoonCharacter(ctx, {
         x: posX,
@@ -1709,7 +1772,7 @@ export function drawCartoonScene(
         emotion: charTalk || idx === 0 ? emotion : 'neutral',
         time: time + idx * 0.45,
         isTalking: charTalk,
-        action: cue.action,
+        action: dynamicAction,
         shirtColor: appearance.shirtColor,
         pantsColor: appearance.pantsColor,
         accentColor: appearance.accentColor,

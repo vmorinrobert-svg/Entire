@@ -1490,3 +1490,177 @@ export function drawUniversalMotionGraphicsLayer({
   // --- SCENE-TO-SCENE DIVERSE FULL-STAGE TRANSITION ---
   drawSceneTransitionRibbon(ctx, width, height, localProgress, activeIndex);
 }
+
+const PLACE_DISPLAY_BN: Record<string, string> = {
+  bari: 'গ্রামের বাড়ি',
+  dokan: 'দোকান ও বাজার',
+  rasta: 'রাস্তা ও রিকশা',
+  jongol: 'গভীর জঙ্গল',
+  office: 'অফিস',
+  bazar: 'বাজার এলাকা',
+  school: 'স্কুল প্রাঙ্গণ',
+  pond_ghat: 'নদী ও পুকুর ঘাট',
+  hospital: 'হাসপাতাল',
+  stage: 'রঙিন মঞ্চ',
+};
+
+const PHASE_DISPLAY_BN: Record<string, string> = {
+  hook: 'শুরু · মূল আকর্ষণ',
+  story: 'গল্পের বিস্তার',
+  twist: 'নাটকীয় মোড়',
+  lesson: 'শেষের শিক্ষা',
+};
+
+/**
+ * Composites outgoing scene buffer over incoming scene using 5 alternating broadcast
+ * optical transitions (cross-dissolve, whip-pan push, iris aperture, shutter split, luma glide).
+ */
+export function compositeCrossSceneTransition(
+  ctx: CanvasRenderingContext2D,
+  prevSource: CanvasImageSource,
+  width: number,
+  height: number,
+  localProgress: number,
+  activeIndex: number
+): void {
+  if (activeIndex <= 0 || localProgress <= 0 || localProgress >= 0.16) return;
+  const p = clamp01(localProgress / 0.16);
+  const ease = easeInOutCubic(p);
+  const variant = activeIndex % 5;
+
+  ctx.save();
+  if (variant === 0) {
+    // 1. Optical Cross-Dissolve
+    ctx.globalAlpha = 1 - ease;
+    ctx.drawImage(prevSource, 0, 0, width, height);
+  } else if (variant === 1) {
+    // 2. Smooth Directional Whip-Pan Push
+    const offsetX = -ease * width;
+    ctx.drawImage(prevSource, offsetX, 0, width, height);
+    const seamX = width + offsetX;
+    if (seamX > 0 && seamX < width) {
+      const glow = ctx.createLinearGradient(seamX - 24, 0, seamX + 24, 0);
+      glow.addColorStop(0, 'rgba(16, 185, 129, 0)');
+      glow.addColorStop(0.5, `rgba(255, 255, 255, ${(1 - p) * 0.45})`);
+      glow.addColorStop(1, 'rgba(16, 185, 129, 0)');
+      ctx.fillStyle = glow;
+      ctx.fillRect(seamX - 24, 0, 48, height);
+    }
+  } else if (variant === 2) {
+    // 3. Soft Center Iris Wipe Reveal (outgoing fades softly outside expanding ring)
+    const maxR = Math.hypot(width, height) * 0.65;
+    const r = ease * maxR;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, width, height);
+    ctx.arc(width * 0.5, height * 0.46, r, 0, Math.PI * 2, true);
+    ctx.clip();
+    ctx.globalAlpha = 1 - ease * 0.35;
+    ctx.drawImage(prevSource, 0, 0, width, height);
+    ctx.restore();
+
+    ctx.strokeStyle = `rgba(255, 255, 255, ${(1 - p) * 0.35})`;
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(width * 0.5, height * 0.46, r, 0, Math.PI * 2);
+    ctx.stroke();
+  } else if (variant === 3) {
+    // 4. Dual Cinema Curtain Slide
+    const openHalf = ease * (width * 0.5);
+    const leftW = Math.max(0, width * 0.5 - openHalf);
+    if (leftW > 1) {
+      ctx.drawImage(prevSource, 0, 0, leftW, height, 0, 0, leftW, height);
+      ctx.drawImage(
+        prevSource,
+        width - leftW,
+        0,
+        leftW,
+        height,
+        width - leftW,
+        0,
+        leftW,
+        height
+      );
+    }
+  } else {
+    // 5. Warm Cinema Luma Cross-Fade
+    ctx.globalAlpha = 1 - ease;
+    ctx.drawImage(prevSource, 0, 0, width, height);
+    ctx.globalAlpha = Math.sin(p * Math.PI) * 0.2;
+    ctx.fillStyle = '#FEF3C7';
+    ctx.fillRect(0, 0, width, height);
+  }
+  ctx.restore();
+}
+
+/**
+ * Draws a sleek, non-intrusive broadcast scene/chapter slate briefly when the script
+ * transitions to a new location or story phase, then fades cleanly away.
+ */
+export function drawScriptBeatTransitionCue(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  localProgress: number,
+  activeIndex: number,
+  options: {
+    phase?: string;
+    placeType?: string;
+    changedChapterOrPlace: boolean;
+    isVertical: boolean;
+  }
+): void {
+  if (activeIndex <= 0 || !options.changedChapterOrPlace) return;
+  if (localProgress < 0.02 || localProgress > 0.34) return;
+
+  const t = (localProgress - 0.02) / 0.32;
+  const enter = t < 0.22 ? easeInOutCubic(t / 0.22) : 1;
+  const exit = t > 0.72 ? 1 - easeInOutCubic((t - 0.72) / 0.28) : 1;
+  const alpha = clamp01(enter * exit);
+  if (alpha <= 0.02) return;
+
+  const phaseText =
+    (options.phase && PHASE_DISPLAY_BN[options.phase]) || `দৃশ্য ${activeIndex + 1}`;
+  const placeText =
+    (options.placeType && PLACE_DISPLAY_BN[options.placeType]) || '';
+
+  const x = (options.isVertical ? 34 : 56) - (1 - enter) * 28;
+  const y = options.isVertical ? Math.round(height * 0.075) : 34;
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.font = '700 15px "Hind Siliguri", sans-serif';
+  const headline = `দৃশ্য ${activeIndex + 1} · ${phaseText}`;
+  const subline = placeText;
+  const textW = Math.max(
+    ctx.measureText(headline).width,
+    subline ? ctx.measureText(subline).width : 0
+  );
+  const boxW = Math.min(width - x * 2, Math.max(180, textW + 42));
+  const boxH = subline ? 56 : 36;
+
+  ctx.fillStyle = 'rgba(9, 13, 22, 0.76)';
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.roundRect(x, y, boxW, boxH, 12);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = '#10B981';
+  ctx.beginPath();
+  ctx.roundRect(x + 8, y + 9, 3.5, boxH - 18, 3);
+  ctx.fill();
+
+  ctx.fillStyle = '#A7F3D0';
+  ctx.font = '700 14px "Hind Siliguri", sans-serif';
+  ctx.fillText(headline, x + 20, y + 23);
+
+  if (subline) {
+    ctx.fillStyle = '#F8FAFC';
+    ctx.font = '700 16px "Hind Siliguri", sans-serif';
+    ctx.fillText(subline, x + 20, y + 44);
+  }
+  ctx.restore();
+}
+

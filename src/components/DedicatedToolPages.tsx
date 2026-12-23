@@ -3,6 +3,7 @@ import {
   Baby,
   BarChart3,
   BookOpen,
+  Bookmark,
   Check,
   Crown,
   Download,
@@ -16,8 +17,10 @@ import {
   Play,
   RotateCcw,
   Search,
+  Send,
   Sparkles,
   Square,
+  Trash2,
   User,
   UserCheck,
   UserRound,
@@ -25,6 +28,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { BazarVideoItem, CreatorProfileState } from '../types/bazar';
+import type { SavedStudioVideoItem } from '../utils/savedVideosStore';
 import type {
   EmotionId,
   ProAnalyticsSummary,
@@ -980,20 +984,30 @@ export function ChooseVoicePage({
 interface MyProjectsPageProps {
   profile: CreatorProfileState;
   bazarItems: BazarVideoItem[];
+  savedStudioVideos?: SavedStudioVideoItem[];
   analytics: ProAnalyticsSummary | null;
   onOpenBazar: () => void;
   onOpenPublish: () => void;
   onOpenOrders: () => void;
+  onOpenSavedInStudio?: (item: SavedStudioVideoItem) => void;
+  onDownloadSavedStudioVideo?: (item: SavedStudioVideoItem) => void;
+  onPostSavedStudioVideo?: (item: SavedStudioVideoItem) => void;
+  onDeleteSavedStudioVideo?: (id: string) => void;
   onBack: () => void;
 }
 
 export function MyProjectsPage({
   profile,
   bazarItems,
+  savedStudioVideos = [],
   analytics,
   onOpenBazar,
   onOpenPublish,
   onOpenOrders,
+  onOpenSavedInStudio,
+  onDownloadSavedStudioVideo,
+  onPostSavedStudioVideo,
+  onDeleteSavedStudioVideo,
   onBack,
 }: MyProjectsPageProps) {
   const myVideos = bazarItems.filter(
@@ -1033,6 +1047,76 @@ export function MyProjectsPage({
             ৳ {profile.balanceBdt}
           </p>
         </div>
+      </section>
+
+      <section className="studio-card mb-5 p-5">
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <h2 className="flex items-center gap-2 text-base font-extrabold text-slate-900">
+            <Bookmark className="h-4 w-4 text-emerald-600" /> সেভ করা ভিডিও ({savedStudioVideos.length})
+          </h2>
+          <span className="text-xs text-slate-500">ডাউনলোড ও পোস্টের জন্য রেডি</span>
+        </div>
+
+        {savedStudioVideos.length === 0 ? (
+          <p className="py-4 text-center text-sm text-slate-500">
+            যেকোনো ভিডিওর নিচে &quot;সেভ করুন&quot; বাটনে চাপ দিলে এখানে জমা হবে।
+          </p>
+        ) : (
+          <div className="space-y-2.5">
+            {savedStudioVideos.map((item) => (
+              <div
+                key={item.id}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 p-3"
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-bold text-slate-900">{item.title}</p>
+                  <p className="font-mono-num text-xs text-slate-500">
+                    {item.category} · {item.aspectRatio} · {item.durationSec}s
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {onOpenSavedInStudio && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenSavedInStudio(item)}
+                      className="btn-studio-secondary min-h-[34px] px-2.5 text-xs"
+                    >
+                      <Play className="h-3.5 w-3.5 fill-current text-emerald-600" /> চালান
+                    </button>
+                  )}
+                  {onDownloadSavedStudioVideo && (
+                    <button
+                      type="button"
+                      onClick={() => onDownloadSavedStudioVideo(item)}
+                      className="btn-studio-primary min-h-[34px] px-2.5 text-xs"
+                    >
+                      <Download className="h-3.5 w-3.5" /> ডাউনলোড
+                    </button>
+                  )}
+                  {onPostSavedStudioVideo && (
+                    <button
+                      type="button"
+                      onClick={() => onPostSavedStudioVideo(item)}
+                      className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-slate-900 px-2.5 text-xs font-bold text-white hover:bg-slate-800"
+                    >
+                      <Send className="h-3.5 w-3.5" /> পোস্ট করুন
+                    </button>
+                  )}
+                  {onDeleteSavedStudioVideo && (
+                    <button
+                      type="button"
+                      aria-label="মুছুন"
+                      onClick={() => onDeleteSavedStudioVideo(item.id)}
+                      className="inline-flex min-h-[34px] items-center rounded-lg border border-rose-200 px-2 text-rose-600 hover:bg-rose-50"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </section>
 
       <section className="studio-card p-5">
@@ -1098,20 +1182,26 @@ export function MyProjectsPage({
 interface DownloadsPageProps {
   bazarItems: BazarVideoItem[];
   boughtIds: string[];
+  savedStudioVideos?: SavedStudioVideoItem[];
   isPro4K: boolean;
   isDownloadingMp3: boolean;
   onDownloadMp3: () => void;
   onOpenSpecialty: () => void;
+  onDownloadSavedStudioVideo?: (item: SavedStudioVideoItem) => void;
+  onPostSavedStudioVideo?: (item: SavedStudioVideoItem) => void;
   onBack: () => void;
 }
 
 export function DownloadsPage({
   bazarItems,
   boughtIds,
+  savedStudioVideos = [],
   isPro4K,
   isDownloadingMp3,
   onDownloadMp3,
   onOpenSpecialty,
+  onDownloadSavedStudioVideo,
+  onPostSavedStudioVideo,
   onBack,
 }: DownloadsPageProps) {
   const downloadable = bazarItems.filter(
@@ -1144,8 +1234,49 @@ export function DownloadsPage({
         </a>
       </div>
 
+      {savedStudioVideos.length > 0 && (
+        <section className="studio-card mb-5 space-y-3 p-5">
+          <h2 className="flex items-center gap-2 text-base font-extrabold text-slate-900">
+            <Bookmark className="h-4 w-4 text-emerald-600" /> সেভ করা ভিডিও ({savedStudioVideos.length})
+          </h2>
+          {savedStudioVideos.map((item) => (
+            <div
+              key={item.id}
+              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 p-3"
+            >
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-bold text-slate-900">{item.title}</p>
+                <p className="font-mono-num text-xs text-slate-500">
+                  {item.category} · {item.aspectRatio} · {item.durationSec}s
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5">
+                {onDownloadSavedStudioVideo && (
+                  <button
+                    type="button"
+                    onClick={() => onDownloadSavedStudioVideo(item)}
+                    className="btn-studio-primary min-h-[38px] px-3.5 text-xs"
+                  >
+                    <Download className="h-3.5 w-3.5" /> ডাউনলোড
+                  </button>
+                )}
+                {onPostSavedStudioVideo && (
+                  <button
+                    type="button"
+                    onClick={() => onPostSavedStudioVideo(item)}
+                    className="inline-flex min-h-[38px] items-center gap-1 rounded-lg bg-slate-900 px-3 text-xs font-bold text-white hover:bg-slate-800"
+                  >
+                    <Send className="h-3.5 w-3.5" /> পোস্ট করুন
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </section>
+      )}
+
       <section className="studio-card mb-5 space-y-3 p-5">
-        <h2 className="text-base font-extrabold text-slate-900">ডাউনলোডযোগ্য ভিডিও ({downloadable.length})</h2>
+        <h2 className="text-base font-extrabold text-slate-900">বাজারের ডাউনলোডযোগ্য ভিডিও ({downloadable.length})</h2>
         {downloadable.length === 0 ? (
           <p className="text-sm text-slate-500">
             এখনো কোনো ফ্রি বা কেনা ভিডিও নেই। ভিডিও বাজার বা গল্প থেকে ভিডিও তৈরি করলে এখানে ডাউনলোড তালিকা আসবে।
